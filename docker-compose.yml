@@ -1,0 +1,144 @@
+version: "3.8"
+
+services:
+  # ---------------------------------------------------------------------------
+  # Database & Caching Services
+  # ---------------------------------------------------------------------------
+  db:
+    image: postgres:15-alpine
+    container_name: syncal-postgres
+    ports:
+      - "5431:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: syncal
+    volumes:
+      - syncal_db_data:/var/lib/postgresql/data
+      # Auto-run SQL migrations when container initializes
+      - ./backend/migrations/000001_init.up.sql:/docker-entrypoint-initdb.d/01-init.sql
+      - ./backend/migrations/000002_add_webhook_subscriptions_dlq.up.sql:/docker-entrypoint-initdb.d/02-webhook-subscriptions.sql
+      - ./backend/migrations/000003_add_scheduling_webhooks.up.sql:/docker-entrypoint-initdb.d/03-scheduling-webhooks.sql
+      - ./backend/migrations/000004_add_token_expires_at.up.sql:/docker-entrypoint-initdb.d/04-token-expires-at.sql
+      - ./backend/migrations/000005_accounts_user_id_text.up.sql:/docker-entrypoint-initdb.d/05-accounts-user-id-text.sql
+      - ./backend/migrations/000006_api_key_environment.up.sql:/docker-entrypoint-initdb.d/06-api-key-environment.sql
+      - ./backend/migrations/000007_calendar_sync_direction.up.sql:/docker-entrypoint-initdb.d/07-calendar-sync-direction.sql
+      - ./backend/migrations/000008_sync_strategy.up.sql:/docker-entrypoint-initdb.d/08-sync-strategy.sql
+      - ./backend/migrations/000009_provider_rate_limits.up.sql:/docker-entrypoint-initdb.d/09-provider-rate-limits.sql
+      - ./backend/migrations/000010_provider_limits_ext.up.sql:/docker-entrypoint-initdb.d/10-provider-limits-ext.sql
+      - ./backend/migrations/000011_worker_offsets.up.sql:/docker-entrypoint-initdb.d/11-worker-offsets.sql
+      - ./backend/migrations/000012_provider_limits_account_rpm.up.sql:/docker-entrypoint-initdb.d/12-provider-limits-account-rpm.sql
+      - ./backend/migrations/000013_sync_cache_layer.up.sql:/docker-entrypoint-initdb.d/13-sync-cache-layer.sql
+      - ./backend/migrations/000014_entity_id.up.sql:/docker-entrypoint-initdb.d/14-entity-id.sql
+      - ./backend/migrations/000015_sync_inbound_timestamps.up.sql:/docker-entrypoint-initdb.d/15-sync-inbound-timestamps.sql
+      - ./backend/migrations/000016_fix_sync_direction_default.up.sql:/docker-entrypoint-initdb.d/16-fix-sync-direction-default.sql
+      - ./backend/migrations/000017_sync_token_text.up.sql:/docker-entrypoint-initdb.d/17-sync-token-text.sql
+      - ./backend/migrations/000018_event_id_text.up.sql:/docker-entrypoint-initdb.d/18-event-id-text.sql
+      - ./backend/migrations/000019_rbac.up.sql:/docker-entrypoint-initdb.d/19-rbac.sql
+      - ./backend/migrations/000020_schema_enhancements.up.sql:/docker-entrypoint-initdb.d/20-schema-enhancements.sql
+      - ./backend/migrations/000021_provider_times.up.sql:/docker-entrypoint-initdb.d/21-provider-times.sql
+      - ./backend/migrations/000022_webhook_notified_at.up.sql:/docker-entrypoint-initdb.d/22-webhook-notified-at.sql
+      - ./backend/migrations/000023_webhook_delivery_retry.up.sql:/docker-entrypoint-initdb.d/23-webhook-delivery-retry.sql
+      - ./backend/migrations/000024_encrypt_webhook_secrets.up.sql:/docker-entrypoint-initdb.d/24-encrypt-webhook-secrets.sql
+      - ./backend/migrations/000025_catch_up_missing_columns.up.sql:/docker-entrypoint-initdb.d/25-catch-up-missing-columns.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d syncal"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: syncal-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - syncal_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_MS: "10800000"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - syncal_kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 2>/dev/null | grep -q 'localhost:9092'"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # SynCal — unified API server
+  # Runs: REST API · webhook ingress · inbound consumer · Cadence worker · outbound consumer
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: syncal-api
+    image: syncal-backend:latest
+    command: /app/api
+    ports:
+      - "8080:8080"
+    environment:
+      - DATABASE_URL=postgres://postgres:postgres@db:5432/syncal?sslmode=disable
+      - REDIS_ADDR=redis:6379
+      - KAFKA_BROKER=kafka:29092
+      - CADENCE_SERVICE_ADDR=dev-cadence.auenkr.com:7933
+      - CADENCE_DOMAIN=karthik-appointy-com
+      - CADENCE_TASK_LIST=syncal-task-list
+      - PORT=8080
+      - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-http://localhost:8080}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # SynCal Frontend Dashboard
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: syncal-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  syncal_db_data:
+  syncal_redis_data:
+  syncal_kafka_data:

@@ -1,0 +1,1 @@
+ALTER TABLE calendars ADD COLUMN IF NOT EXISTS sync_direction VARCHAR(10) NOT NULL DEFAULT 'inbound';

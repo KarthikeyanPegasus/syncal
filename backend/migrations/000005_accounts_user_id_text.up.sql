@@ -1,0 +1,1 @@
+ALTER TABLE accounts ALTER COLUMN user_id TYPE TEXT;

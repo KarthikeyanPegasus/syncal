@@ -1,0 +1,1660 @@
+openapi: 3.0.3
+
+info:
+  title: SynCal API
+  version: "1.0"
+  description: |
+    SynCal is a multi-tenant distributed calendar synchronization platform. It provides
+    bidirectional sync with Google Calendar, Microsoft Outlook, CalDAV, and iCal feeds,
+    and exposes a unified REST API for calendar management, event CRUD, and sync control.
+
+    ## Authentication
+
+    The API has two security schemes:
+
+    | Scheme | Header | Used by |
+    |--------|--------|---------|
+    | **Tenant API Key** | `X-API-Key: cs_live_<prefix>.<secret>` | All tenant-facing endpoints under `/v1/` |
+    | **Admin Bearer Token** | `Authorization: Bearer <token>` | Internal dashboard routes (Google OAuth session) |
+
+    Most integration use cases require only the **Tenant API Key**. Admin endpoints are
+    restricted to internal operators authenticated via Google Sign-In on the dashboard.
+
+    ## Base URL
+
+    ```
+    http://localhost:8080   (local development)
+    ```
+
+    ## Versioning
+
+    All endpoints are prefixed with `/v1/`. Breaking changes will be introduced under `/v2/`.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+  - url: https://api.syncal.io
+    description: Production
+
+security: []
+
+tags:
+  - name: OAuth
+    description: OAuth 2.0 authorization flows for connecting end-user calendars
+  - name: Accounts
+    description: Connected account management (import, list)
+  - name: Calendars
+    description: Calendar discovery, configuration, and sync-direction control
+  - name: Events
+    description: Create, update, delete, and list calendar events
+  - name: Conflicts
+    description: Conflict detection and resolution for concurrent edits
+  - name: Sync
+    description: Sync status, metrics, and manual triggers
+  - name: Webhooks (Inbound)
+    description: Provider push-notification ingress endpoints (Google / Outlook)
+  - name: Admin — Tenants
+    description: Tenant lifecycle management (admin only)
+  - name: Admin — System
+    description: System metrics, DLQ, rate-limit dashboards (admin only)
+
+components:
+  securitySchemes:
+    TenantApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Issued per tenant by the admin console. Format: `cs_live_<8-char-prefix>.<32-char-secret>`
+        or `cs_test_<prefix>.<secret>` for test-mode keys.
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: Session token issued after Google OAuth sign-in on the admin dashboard.
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          example: "calendar not found or access denied"
+
+    Calendar:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: SynCal-internal calendar UUID
+        name:
+          type: string
+        provider_calendar_id:
+          type: string
+          description: Native identifier used by the provider (e.g. Google calendar ID)
+        sync_direction:
+          $ref: '#/components/schemas/SyncDirection'
+        is_primary:
+          type: boolean
+        is_read_only:
+          type: boolean
+        bootstrapped:
+          type: boolean
+          description: Whether the initial full-sync backfill has completed
+        conflict_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        account_id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          enum: [google, outlook, caldav, ical]
+        email:
+          type: string
+          format: email
+          description: Account email address
+        account_status:
+          type: string
+          enum: [active, suspended]
+
+    SyncDirection:
+      type: string
+      enum: [inbound, outbound, both]
+      description: |
+        Controls which direction events flow for this calendar.
+        - `inbound`  — provider → SynCal only (read-only mirror)
+        - `outbound` — SynCal → provider only (write-through)
+        - `both`     — full bidirectional sync
+
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        calendar_id:
+          type: string
+          format: uuid
+        provider_event_id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        location:
+          type: string
+        start_time:
+          type: string
+          format: date-time
+        end_time:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+          example: America/New_York
+        status:
+          type: string
+          enum: [confirmed, tentative, cancelled]
+        transparency:
+          type: string
+          enum: [opaque, transparent]
+        recurrence_rule:
+          type: string
+          example: "RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR"
+        sync_state:
+          type: string
+          enum: [synced, pending_inbound, pending_outbound, conflict]
+        etag:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    EventInput:
+      type: object
+      required: [title, start_time, end_time]
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        location:
+          type: string
+        start_time:
+          type: string
+          format: date-time
+        end_time:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+          example: America/New_York
+        recurrence_rule:
+          type: string
+        transparency:
+          type: string
+          enum: [opaque, transparent]
+        status:
+          type: string
+          enum: [confirmed, tentative, cancelled]
+        attendees:
+          type: array
+          items:
+            type: object
+            properties:
+              email:
+                type: string
+                format: email
+              name:
+                type: string
+
+    JobAccepted:
+      type: object
+      properties:
+        job_id:
+          type: string
+          format: uuid
+        calendar_id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+        operation:
+          type: string
+          enum: [create, update, delete]
+        status:
+          type: string
+          example: queued
+        message:
+          type: string
+
+    LastSyncedResponse:
+      type: object
+      properties:
+        calendar_id:
+          type: string
+          format: uuid
+        last_inbound_sync:
+          type: string
+          format: date-time
+          nullable: true
+          description: Timestamp of the last successful inbound sync (provider → SynCal). Null if no sync has run yet.
+        last_outbound_sync:
+          type: string
+          format: date-time
+          nullable: true
+          description: Timestamp of the last successful outbound sync (SynCal → provider). Null if no outbound sync has run yet.
+
+paths:
+
+  # ─────────────────────────────────────────────────────────────
+  # OAuth / Account Connection
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/oauth/authorize:
+    get:
+      tags: [OAuth]
+      summary: Generate OAuth authorization URL
+      description: |
+        Returns a provider-specific OAuth URL for the end-user to authorize calendar access.
+        The tenant frontend redirects the user to the returned URL. After the user grants
+        access, the provider redirects to `/v1/oauth/callback` which completes the flow and
+        redirects the user back to the tenant's `redirect_uri`.
+
+        No authentication header required — the `tenant_id` is passed as a query parameter.
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [google, outlook]
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entity_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Your application's identifier for this end-user (stored as `entity_id`)
+        - name: redirect_uri
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+          description: Tenant's callback URL. After OAuth completes, the user is redirected here with `?status=success&account_id=...`
+      responses:
+        "200":
+          description: Authorization URL generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                    format: uri
+              example:
+                url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=...&state=..."
+        "400":
+          description: Missing required parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/oauth/callback:
+    get:
+      tags: [OAuth]
+      summary: OAuth callback (provider redirect target)
+      description: |
+        Receives the authorization code from the provider, exchanges it for tokens, encrypts
+        and persists the refresh token, and redirects the user to the tenant's `redirect_uri`
+        with `?status=success&account_id=<uuid>&entity_id=<id>&provider=<name>&email=<email>`.
+
+        After receiving `account_id`, the tenant should call
+        `GET /v1/accounts/{accountId}/calendars/available` to present a calendar picker,
+        then `POST /v1/accounts/{accountId}/calendars` for each calendar the user selects.
+
+        This endpoint is called automatically by the provider — tenants do not call it directly.
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirects to the tenant's `redirect_uri` with account details
+        "400":
+          description: Invalid or missing parameters
+
+  /v1/accounts/import:
+    post:
+      tags: [Accounts]
+      summary: Import an account with existing OAuth tokens (Pattern B)
+      description: |
+        Allows tenants who already hold OAuth tokens (e.g. migrating from their own system)
+        to import an account directly without going through the OAuth redirect flow.
+
+        The refresh token is encrypted and stored; the initial sync backfill is triggered
+        automatically. A primary calendar named "Primary Calendar" is created pointing at
+        the provider's default (`primary`) calendar ID.
+      security:
+        - TenantApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entity_id, provider, email, credentials]
+              properties:
+                entity_id:
+                  type: string
+                  description: Your identifier for this end-user
+                provider:
+                  type: string
+                  enum: [google, outlook]
+                email:
+                  type: string
+                  format: email
+                credentials:
+                  type: object
+                  required: [access_token, refresh_token]
+                  properties:
+                    access_token:
+                      type: string
+                    refresh_token:
+                      type: string
+                    expires_at:
+                      type: string
+                      format: date-time
+            example:
+              entity_id: "user-abc-123"
+              provider: "google"
+              email: "alice@example.com"
+              credentials:
+                access_token: "ya29.a0AfB_..."
+                refresh_token: "1//04..."
+                expires_at: "2026-06-01T14:00:00Z"
+      responses:
+        "201":
+          description: Account imported and sync triggered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: imported
+                  account_id:
+                    type: string
+                    format: uuid
+                  calendar_id:
+                    type: string
+                    format: uuid
+        "400":
+          description: Missing or invalid fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/caldav/connect:
+    post:
+      tags: [Accounts]
+      summary: Connect a CalDAV account
+      description: |
+        Registers a CalDAV server (e.g. Apple iCloud, Nextcloud, Fastmail) for an end-user.
+        Credentials are encrypted at rest. An initial backfill sync is triggered automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant_id, entity_id, server_url, username, password]
+              properties:
+                tenant_id:
+                  type: string
+                  format: uuid
+                entity_id:
+                  type: string
+                server_url:
+                  type: string
+                  format: uri
+                  example: "https://caldav.icloud.com"
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        "201":
+          description: CalDAV account connected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: connected
+                  account_id:
+                    type: string
+                    format: uuid
+                  calendar_id:
+                    type: string
+                    format: uuid
+
+  /v1/ical/connect:
+    post:
+      tags: [Accounts]
+      summary: Connect a read-only iCal feed
+      description: |
+        Registers a public `.ics` feed URL for inbound-only sync. iCal feeds are read-only;
+        event writes are not supported. The feed is polled on a scheduled basis.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant_id, entity_id, feed_url]
+              properties:
+                tenant_id:
+                  type: string
+                  format: uuid
+                entity_id:
+                  type: string
+                feed_url:
+                  type: string
+                  format: uri
+                  example: "https://calendar.google.com/calendar/ical/.../basic.ics"
+                email:
+                  type: string
+                  format: email
+                  description: Optional display email (defaults to entity_id if omitted)
+      responses:
+        "201":
+          description: iCal feed connected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: connected
+                  account_id:
+                    type: string
+                    format: uuid
+                  calendar_id:
+                    type: string
+                    format: uuid
+
+  /v1/tenant-portal/accounts:
+    get:
+      tags: [Accounts]
+      summary: List accounts for the authenticated tenant
+      security:
+        - TenantApiKey: []
+      responses:
+        "200":
+          description: List of connected accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        entity_id:
+                          type: string
+                        provider:
+                          type: string
+                        email:
+                          type: string
+                        status:
+                          type: string
+                        updated_at:
+                          type: string
+                          format: date-time
+
+  /v1/tenant-portal/oauth-url:
+    post:
+      tags: [OAuth]
+      summary: Generate OAuth authorize path (server-side helper)
+      description: |
+        Returns the `/v1/oauth/authorize` path pre-populated with the tenant's ID.
+        Useful for server-side code that needs to build the redirect URL without
+        exposing the tenant ID on the client.
+      security:
+        - TenantApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, entity_id, redirect_uri]
+              properties:
+                provider:
+                  type: string
+                  enum: [google, outlook]
+                entity_id:
+                  type: string
+                redirect_uri:
+                  type: string
+                  format: uri
+      responses:
+        "200":
+          description: OAuth authorize path
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authorize_path:
+                    type: string
+                  redirect_urls:
+                    type: object
+                    additionalProperties:
+                      type: string
+
+  # ─────────────────────────────────────────────────────────────
+  # Calendar Management
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/users/{userId}/calendars:
+    get:
+      tags: [Calendars]
+      summary: List all calendars for a user
+      description: |
+        Returns every calendar tracked for all accounts belonging to the given `userId`
+        (which maps to the `entity_id` your application assigned during OAuth or import).
+
+        A single user may have multiple connected accounts (e.g. a Google and an Outlook
+        account). All calendars across all of those accounts are returned in one response,
+        ordered by provider → primary flag → name.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The `entity_id` you assigned to this user during account connection
+      responses:
+        "200":
+          description: Calendars retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: string
+                  count:
+                    type: integer
+                  calendars:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Calendar'
+              example:
+                user_id: "user-abc-123"
+                count: 2
+                calendars:
+                  - id: "550e8400-e29b-41d4-a716-446655440000"
+                    name: "alice@gmail.com"
+                    provider_calendar_id: "alice@gmail.com"
+                    sync_direction: "both"
+                    is_primary: true
+                    is_read_only: false
+                    bootstrapped: true
+                    conflict_count: 0
+                    account_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                    provider: "google"
+                    email: "alice@gmail.com"
+                    account_status: "active"
+                    created_at: "2026-05-01T10:00:00Z"
+                    updated_at: "2026-06-01T08:00:00Z"
+                  - id: "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+                    name: "Work Calendar"
+                    provider_calendar_id: "AAMkADI..."
+                    sync_direction: "inbound"
+                    is_primary: true
+                    is_read_only: false
+                    bootstrapped: true
+                    conflict_count: 0
+                    account_id: "6ba7b811-9dad-11d1-80b4-00c04fd430c8"
+                    provider: "outlook"
+                    email: "alice@contoso.com"
+                    account_status: "active"
+                    created_at: "2026-05-10T09:00:00Z"
+                    updated_at: "2026-06-01T08:00:00Z"
+        "503":
+          description: Database unavailable
+
+  /v1/accounts/{accountId}/calendars/available:
+    get:
+      tags: [Calendars]
+      summary: List provider-side calendars available to track
+      description: |
+        Fetches the user's calendar list directly from the provider and cross-references
+        with what is already tracked in SynCal. Use this to build a calendar-picker UI
+        after the OAuth callback delivers an `account_id`.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Available calendars (may include already-tracked ones)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      description: Provider-native calendar ID
+                    name:
+                      type: string
+                    primary:
+                      type: boolean
+                    can_edit:
+                      type: boolean
+                    tracked:
+                      type: boolean
+                      description: Already tracked in SynCal
+                    syncal_id:
+                      type: string
+                      format: uuid
+                      description: SynCal calendar UUID (present when tracked=true)
+                    sync_direction:
+                      $ref: '#/components/schemas/SyncDirection'
+
+  /v1/accounts/{accountId}/calendars:
+    post:
+      tags: [Calendars]
+      summary: Add a provider calendar to an account for syncing
+      description: |
+        Starts tracking a specific provider calendar (by its native ID). If the calendar
+        already exists in SynCal the row is updated idempotently. The Cadence sync workflow
+        is booted automatically and an initial backfill is triggered via Kafka.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider_calendar_id]
+              properties:
+                provider_calendar_id:
+                  type: string
+                  description: The provider's native calendar identifier
+                name:
+                  type: string
+                  description: Display name (defaults to provider_calendar_id if omitted)
+                sync_direction:
+                  $ref: '#/components/schemas/SyncDirection'
+            example:
+              provider_calendar_id: "alice@gmail.com"
+              name: "Alice's Calendar"
+              sync_direction: "both"
+      responses:
+        "201":
+          description: Calendar added and sync triggered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: added
+                  calendar_id:
+                    type: string
+                    format: uuid
+                  sync_direction:
+                    $ref: '#/components/schemas/SyncDirection'
+
+  /v1/calendars/{calendarId}/sync-direction:
+    patch:
+      tags: [Calendars]
+      summary: Set the sync direction for a calendar
+      description: |
+        Updates the sync direction for a tenant-owned calendar. This controls whether events
+        flow from the provider into SynCal (`inbound`), from SynCal out to the provider
+        (`outbound`), or both ways simultaneously (`both`).
+
+        **Direction semantics:**
+
+        | Value | Provider → SynCal | SynCal → Provider |
+        |-------|:-----------------:|:-----------------:|
+        | `inbound` | ✅ | ❌ |
+        | `outbound` | ❌ | ✅ |
+        | `both` | ✅ | ✅ |
+
+        Changes take effect immediately for all subsequent syncs. In-flight jobs are not
+        cancelled. To also disable syncing entirely, use the admin
+        `PATCH /v1/calendars/{id}/direction` endpoint which supports `none` as well.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sync_direction]
+              properties:
+                sync_direction:
+                  $ref: '#/components/schemas/SyncDirection'
+            example:
+              sync_direction: "inbound"
+      responses:
+        "200":
+          description: Sync direction updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calendar_id:
+                    type: string
+                    format: uuid
+                  sync_direction:
+                    $ref: '#/components/schemas/SyncDirection'
+              example:
+                calendar_id: "550e8400-e29b-41d4-a716-446655440000"
+                sync_direction: "inbound"
+        "400":
+          description: Invalid sync_direction value
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: "sync_direction must be inbound, outbound, or both"
+        "404":
+          description: Calendar not found or does not belong to this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: Database unavailable
+
+  /v1/calendars/{calendarId}/last-synced:
+    get:
+      tags: [Sync]
+      summary: Get the last successful sync timestamps for a calendar
+      description: |
+        Returns the timestamp of the most recent **successful** inbound sync (provider →
+        SynCal) and the most recent successful outbound sync (SynCal → provider) for the
+        given calendar.
+
+        Both fields are `null` if no sync of that type has run yet (e.g. a brand-new
+        calendar that hasn't been bootstrapped, or an inbound-only calendar with no
+        outbound history).
+
+        Use this endpoint to display sync health in your UI or to detect stale calendars
+        that haven't synced within your expected window.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Last sync timestamps
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LastSyncedResponse'
+              examples:
+                both_synced:
+                  summary: Both directions have synced
+                  value:
+                    calendar_id: "550e8400-e29b-41d4-a716-446655440000"
+                    last_inbound_sync: "2026-06-01T07:45:00Z"
+                    last_outbound_sync: "2026-06-01T07:44:30Z"
+                inbound_only:
+                  summary: Inbound calendar — no outbound history
+                  value:
+                    calendar_id: "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+                    last_inbound_sync: "2026-06-01T06:00:00Z"
+                    last_outbound_sync: null
+                never_synced:
+                  summary: Calendar exists but has never synced
+                  value:
+                    calendar_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+                    last_inbound_sync: null
+                    last_outbound_sync: null
+        "404":
+          description: Calendar not found or does not belong to this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: Database unavailable
+
+  # ─────────────────────────────────────────────────────────────
+  # Events
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/calendars/{calendarId}/events:
+    get:
+      tags: [Events]
+      summary: List events for a calendar
+      description: |
+        Returns events from the SynCal local DB (default) or live from the provider
+        (`?live=true`). When `live=true` the response also writes the fetched events
+        back into the DB cache.
+
+        **Rate limiting:** Live fetches count against the tenant's provider quota.
+        DB-cache reads are unlimited.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: time_min
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Lower bound for event start time (ISO 8601). Omit for all cached events.
+        - name: time_max
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Upper bound for event end time (ISO 8601).
+        - name: live
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Fetch directly from the provider instead of the DB cache.
+      responses:
+        "200":
+          description: Events list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calendar_id:
+                    type: string
+                    format: uuid
+                  provider:
+                    type: string
+                  count:
+                    type: integer
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+        "404":
+          description: Calendar not found
+        "429":
+          description: Provider rate limit reached (live=true only)
+
+    post:
+      tags: [Events]
+      summary: Create an event on a calendar (async)
+      description: |
+        Enqueues an event-creation job and returns `202 Accepted` immediately. The outbound
+        worker drains the queue while honouring per-provider rate limits. The actual write
+        to the provider may occur seconds to minutes later depending on queue depth.
+
+        **Restrictions:**
+        - Calendar must have `sync_direction` of `outbound` or `both`.
+        - iCal feeds and CalDAV calendars are not supported for writes.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventInput'
+            example:
+              title: "Quarterly Review"
+              description: "Q2 business review meeting"
+              location: "Boardroom A"
+              start_time: "2026-06-15T14:00:00Z"
+              end_time: "2026-06-15T15:00:00Z"
+              timezone: "America/New_York"
+              attendees:
+                - email: "bob@example.com"
+                  name: "Bob"
+      responses:
+        "202":
+          description: Event creation job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        "400":
+          description: Validation error (e.g. end_time before start_time)
+        "422":
+          description: Calendar is inbound-only or provider does not support writes
+
+  /v1/calendars/{calendarId}/events/{eventId}:
+    get:
+      tags: [Events]
+      summary: Get a single event by SynCal ID
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Event detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        "404":
+          description: Event not found
+
+    patch:
+      tags: [Events]
+      summary: Update an event (async)
+      description: |
+        Enqueues an event-update job. Same async semantics as POST — returns `202 Accepted`.
+        The `eventId` must be the SynCal UUID (not the provider event ID).
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventInput'
+      responses:
+        "202":
+          description: Event update job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        "404":
+          description: Event or calendar not found
+
+    delete:
+      tags: [Events]
+      summary: Delete an event (async)
+      description: |
+        Enqueues an event-deletion job. Returns `202 Accepted` immediately.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "202":
+          description: Event deletion job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        "404":
+          description: Event or calendar not found
+
+  # ─────────────────────────────────────────────────────────────
+  # Conflicts & Pending Inbound
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/calendars/{calendarId}/conflicts:
+    get:
+      tags: [Conflicts]
+      summary: List events in conflict state
+      description: |
+        Returns events where SynCal detected a concurrent edit — the provider and the
+        tenant modified the same event around the same time. Use the resolve endpoint
+        to settle each conflict.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Conflicted events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calendar_id:
+                    type: string
+                    format: uuid
+                  count:
+                    type: integer
+                  conflicts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+
+  /v1/calendars/{calendarId}/events/{eventId}/resolve:
+    post:
+      tags: [Conflicts]
+      summary: Resolve a conflicted event
+      description: |
+        Settles a conflict using one of four strategies:
+
+        | Strategy | Effect |
+        |----------|--------|
+        | `provider_wins` | Accepts the provider version; marks the event as synced |
+        | `local_wins` | Enqueues an outbound push of the local version to the provider |
+        | `last_write_wins` | Compares `last_inbound_at` vs `last_outbound_at`; applies the newer one |
+        | `manual` | Returns a diff of both versions without resolving; event stays in conflict |
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [strategy]
+              properties:
+                strategy:
+                  type: string
+                  enum: [provider_wins, local_wins, last_write_wins, manual]
+      responses:
+        "200":
+          description: Conflict resolved (or diff returned for `manual`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_id:
+                    type: string
+                    format: uuid
+                  strategy:
+                    type: string
+                  effective_strategy:
+                    type: string
+                  sync_state:
+                    type: string
+        "400":
+          description: Event is not in conflict state, or invalid strategy
+
+  /v1/calendars/{calendarId}/pending:
+    get:
+      tags: [Conflicts]
+      summary: List events pending tenant acknowledgement
+      description: |
+        Returns events in `pending_inbound` state — events that arrived from the provider
+        and are waiting for the tenant to call `/ack`. This is the basis for the
+        `event.inbound.pending_ack` webhook event type.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Pending events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calendar_id:
+                    type: string
+                    format: uuid
+                  count:
+                    type: integer
+                  pending:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+
+  /v1/calendars/{calendarId}/events/{eventId}/ack:
+    post:
+      tags: [Conflicts]
+      summary: Acknowledge a pending inbound event
+      description: |
+        Transitions an event from `pending_inbound` → `synced`. Call this after your
+        application has processed the `event.inbound.pending_ack` webhook notification
+        to confirm receipt.
+      security:
+        - TenantApiKey: []
+      parameters:
+        - name: calendarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Event acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_id:
+                    type: string
+                    format: uuid
+                  sync_state:
+                    type: string
+                    example: synced
+        "400":
+          description: Event is not in pending_inbound state
+        "404":
+          description: Event not found
+
+  # ─────────────────────────────────────────────────────────────
+  # Sync metrics (tenant-scoped)
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/tenants/metrics/sync:
+    get:
+      tags: [Sync]
+      summary: Tenant sync health summary
+      description: |
+        Returns aggregate sync health indicators for the authenticated tenant:
+        conflict counts, pending inbound counts, events synced in the last 24 h,
+        sync-lag percentiles, and tier rate-limit configuration.
+      security:
+        - TenantApiKey: []
+      responses:
+        "200":
+          description: Sync health metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conflict_count:
+                    type: integer
+                  pending_inbound_count:
+                    type: integer
+                  events_synced_24h:
+                    type: integer
+                  sync_lag_p50_ms:
+                    type: number
+                  sync_lag_p95_ms:
+                    type: number
+                  conflict_alert:
+                    type: boolean
+                    description: True when conflict_count >= 50
+                  tier_limits:
+                    type: object
+                    additionalProperties:
+                      type: integer
+
+  # ─────────────────────────────────────────────────────────────
+  # Provider Webhook Ingress
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/webhooks/google:
+    post:
+      tags: [Webhooks (Inbound)]
+      summary: Google Calendar push notification receiver
+      description: |
+        Receives push notifications from Google Calendar watch channels.
+        - Responds `200 OK` to `sync` state handshake events immediately.
+        - Validates the `X-Goog-Channel-Token` against the stored channel token.
+        - Publishes validated notifications to Kafka for async processing.
+
+        **This endpoint is called by Google — do not call it from your application.**
+      parameters:
+        - name: X-Goog-Channel-ID
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-Goog-Resource-State
+          in: header
+          schema:
+            type: string
+        - name: X-Goog-Channel-Token
+          in: header
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Notification acknowledged
+        "401":
+          description: Channel token mismatch
+
+  /v1/webhooks/outlook:
+    post:
+      tags: [Webhooks (Inbound)]
+      summary: Microsoft Graph push notification receiver
+      description: |
+        Receives notifications from Microsoft Graph event subscriptions.
+        - Echoes `?validationToken=...` back as plain text during subscription setup.
+        - Validates `clientState` against stored subscription token.
+        - Publishes validated notifications to Kafka for async processing.
+
+        **This endpoint is called by Microsoft — do not call it from your application.**
+      parameters:
+        - name: validationToken
+          in: query
+          schema:
+            type: string
+          description: Present only during subscription validation; echo back as-is.
+      responses:
+        "200":
+          description: Validation token echoed (subscription setup)
+        "202":
+          description: Notification accepted
+
+  # ─────────────────────────────────────────────────────────────
+  # Admin — Tenant Management
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/tenants:
+    get:
+      tags: [Admin — Tenants]
+      summary: List all tenants
+      security:
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Tenant list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    name:
+                      type: string
+                    companyUrl:
+                      type: string
+                    status:
+                      type: string
+                    createdAt:
+                      type: string
+                      format: date-time
+                    default_sync_strategy:
+                      type: string
+    post:
+      tags: [Admin — Tenants]
+      summary: Create a new tenant
+      security:
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                company_url:
+                  type: string
+      responses:
+        "201":
+          description: Tenant created
+
+  /v1/tenants/{id}/keys:
+    post:
+      tags: [Admin — Tenants]
+      summary: Generate an API key for a tenant
+      description: |
+        Creates a new API key and returns the **full plaintext key once**. The key is
+        never shown again — store it securely. Use `?environment=test` for test-mode keys
+        (prefix `cs_test_`) or `?environment=live` for production (prefix `cs_live_`).
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: environment
+          in: query
+          schema:
+            type: string
+            enum: [live, test]
+            default: live
+      responses:
+        "201":
+          description: API key generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_key:
+                    type: string
+                    example: "cs_live_a1b2c3d4.zXyWvUtSrQpOnMlKjIhGfEdCba987654"
+                  environment:
+                    type: string
+    get:
+      tags: [Admin — Tenants]
+      summary: List API keys for a tenant (prefix only)
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: API key list (secret never included)
+
+  /v1/calendars/{id}/direction:
+    patch:
+      tags: [Admin — Tenants]
+      summary: Set calendar sync direction (admin — supports 'none')
+      description: |
+        Admin variant of the sync-direction endpoint. Supports all four values including
+        `none` to fully disable syncing. For tenant-scoped use, prefer
+        `PATCH /v1/calendars/{id}/sync-direction` which is available with an API key
+        and restricts the valid values to `inbound`, `outbound`, `both`.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sync_direction]
+              properties:
+                sync_direction:
+                  type: string
+                  enum: [inbound, outbound, both, none]
+      responses:
+        "200":
+          description: Direction updated
+
+  /v1/calendars/{id}/force-sync:
+    post:
+      tags: [Admin — Tenants]
+      summary: Trigger an immediate sync for a calendar
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "202":
+          description: Sync queued
+
+  # ─────────────────────────────────────────────────────────────
+  # Admin — System Metrics & DLQ
+  # ─────────────────────────────────────────────────────────────
+
+  /v1/system/metrics:
+    get:
+      tags: [Admin — System]
+      summary: Platform-wide system metrics
+      description: |
+        Returns overall SLO metrics: sync success rates, p95/p99 webhook latencies,
+        Kafka consumer lag, active calendars, DLQ depth, and queue depths.
+        Pass `?tenant_id=` to scope all counts to a single tenant.
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: System metrics
+
+  /v1/system/dlq:
+    get:
+      tags: [Admin — System]
+      summary: List dead-letter queue items
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: tenant_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: DLQ items
+
+  /v1/system/dlq/{id}/retry:
+    post:
+      tags: [Admin — System]
+      summary: Retry a DLQ item
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Item re-queued
+
+  /v1/system/dlq/{id}:
+    delete:
+      tags: [Admin — System]
+      summary: Discard a DLQ item
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Item discarded
+
+  /v1/system/sync-feed:
+    get:
+      tags: [Admin — System]
+      summary: Recent sync activity feed
+      security:
+        - AdminBearer: []
+      parameters:
+        - name: tenant_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+        - name: provider
+          in: query
+          schema:
+            type: string
+        - name: sync_type
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Recent sync log entries
+
+  /health:
+    get:
+      tags: [Admin — System]
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy

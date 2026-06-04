@@ -1,0 +1,41 @@
+# ─── Environment & secrets ────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+.env.production
+.env.staging
+*.env
+
+# Helm values overrides that carry real secrets
+helm/*/values.override.yaml
+helm/*/values.prod.yaml
+helm/*/values.staging.yaml
+helm/*/secrets.yaml
+
+# ─── OS / editor noise ────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ─── Build artifacts ──────────────────────────────────────────────────────────
+dist/
+build/
+*.log
+
+# ─── Go ───────────────────────────────────────────────────────────────────────
+vendor/
+*.test
+*.out
+/backend/api
+/backend/consumer
+/backend/worker
+/backend/outbound_worker
+/backend/bin/
+.gocache/
+
+# ─── Node / frontend ──────────────────────────────────────────────────────────
+node_modules/
+frontend/node_modules/

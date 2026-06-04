@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "syncal.fullname" . }}-consumer
+  labels:
+    {{- include "syncal.labels" . | nindent 4 }}
+    app.kubernetes.io/component: consumer
+spec:
+  # replicas = number of Kafka partitions to consume in parallel.
+  # Set KAFKA_PARTITIONS to the same value so each pod owns exactly one partition.
+  # Increase both together; never increase replicas beyond KAFKA_PARTITIONS.
+  replicas: {{ .Values.consumer.replicaCount }}
+  serviceName: {{ include "syncal.fullname" . }}-consumer
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "syncal.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: consumer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "syncal.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: consumer
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "syncal.serviceAccountName" . }}
+      # Terminate pods gracefully; give the consumer loop time to finish
+      # the current message before exiting.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: consumer
+          image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          command: ["/app/api"]
+          env:
+            - name: SYNCAL_ROLE
+              value: "consumer"
+            - name: KAFKA_PARTITIONS
+              value: {{ .Values.consumer.replicaCount | quote }}
+            # POD_NAME is injected via the Downward API.
+            # The consumer binary extracts the ordinal suffix to determine
+            # which Kafka partition it owns (e.g. "syncal-consumer-2" → partition 2).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          envFrom:
+            - configMapRef:
+                name: {{ include "syncal.fullname" . }}-config
+            - secretRef:
+                name: {{ include "syncal.fullname" . }}-secrets
+          # No HTTP port — consumer-only mode runs no server.
+          # Liveness: process must still be alive.
+          livenessProbe:
+            exec:
+              command: ["true"]
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.consumer.resources | nindent 12 }}

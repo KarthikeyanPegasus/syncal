@@ -1,0 +1,81 @@
+:root {
+  /* macOS System Colors */
+  --mac-red: #FF3B30;
+  --mac-orange: #FF9500;
+  --mac-yellow: #FFCC00;
+  --mac-green: #34C759;
+  --accent0: #007AFF;
+  --accent1: #5856D6;
+  --accent2: #AF52DE;
+  --accent3: #FF2D55;
+  --accent4: #FF9500;
+  --accent5: #34C759;
+  --accent6: #5AC8FA;
+  --accent7: #FF6482;
+
+  /* macOS Window Chrome */
+  --mac-titlebar-bg: rgba(255, 255, 255, 0.72);
+  --mac-sidebar-bg: rgba(242, 242, 247, 0.85);
+  --mac-window-bg: rgba(255, 255, 255, 0.85);
+  --mac-card-bg: rgba(255, 255, 255, 0.75);
+  --mac-hover-bg: rgba(0, 0, 0, 0.05);
+  --mac-selected-bg: rgba(0, 122, 255, 0.15);
+  --mac-border-color: rgba(0, 0, 0, 0.1);
+  --mac-separator-color: rgba(0, 0, 0, 0.08);
+  --mac-text-primary: #1D1D1F;
+  --mac-text-secondary: #86868B;
+  --mac-text-tertiary: #C7C7CC;
+  --mac-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+  --mac-blur: 20px;
+
+  /* Glassmorphism */
+  --glass-bg: rgba(255, 255, 255, 0.65);
+  --glass-border: rgba(255, 255, 255, 0.3);
+  --glass-shadow: 0 4px 24px rgba(0, 0, 0, 0.06);
+
+  /* Typography - Apple SF Pro system font stack */
+  --font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text',
+    'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-mono: 'SF Mono', 'SFMono-Regular', 'JetBrains Mono', monospace;
+
+  /* Spacing */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  /* Sidebar */
+  --sidebar-width: 220px;
+
+  /* Transitions */
+  --transition-fast: 0.15s ease;
+  --transition-normal: 0.25s ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mac-titlebar-bg: rgba(30, 30, 32, 0.85);
+    --mac-sidebar-bg: rgba(28, 28, 30, 0.92);
+    --mac-window-bg: rgba(30, 30, 32, 0.88);
+    --mac-card-bg: rgba(44, 44, 46, 0.75);
+    --mac-hover-bg: rgba(255, 255, 255, 0.08);
+    --mac-selected-bg: rgba(0, 122, 255, 0.25);
+    --mac-border-color: rgba(255, 255, 255, 0.12);
+    --mac-separator-color: rgba(255, 255, 255, 0.08);
+    --mac-text-primary: #F5F5F7;
+    --mac-text-secondary: #98989D;
+    --mac-text-tertiary: #636366;
+    --mac-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+    --glass-bg: rgba(44, 44, 46, 0.65);
+    --glass-border: rgba(255, 255, 255, 0.08);
+    --glass-shadow: 0 4px 24px rgba(0, 0, 0, 0.15);
+  }
+}

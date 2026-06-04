@@ -1,0 +1,203 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# SynCal Helm values
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ---------------------------------------------------------------------------
+# Encryption — REQUIRED in production (SEC-5)
+#
+# masterKey is the AES-256-GCM key used to encrypt all sensitive data at rest:
+#   - OAuth refresh tokens (accounts.encrypted_credentials)
+#   - Tenant OAuth client secrets (tenant_oauth_configs.encrypted_client_secret)
+#   - Webhook signing secrets (tenant_webhooks.encrypted_signing_secret)
+#   - Webhook delivery log snapshots (webhook_delivery_log.signing_secret_snapshot)
+#
+# Format: exactly 64 lower-case hex characters (= 32 bytes).
+# Generate a new key:  openssl rand -hex 32
+#
+# ⚠  CRITICAL: this key must remain stable across upgrades.
+#    Rotating it requires re-encrypting all rows first (use the admin key-rotation
+#    endpoint). Changing it without re-encryption makes all stored secrets
+#    permanently unreadable.
+#
+# Supply at install / upgrade time — never commit the real value to source control:
+#   helm upgrade syncal ./syncal \
+#     --set encryption.masterKey="$(openssl rand -hex 32)" \
+#     --set postgres.connectionUrl="postgres://..."
+# ---------------------------------------------------------------------------
+encryption:
+  masterKey: ""
+
+# ---------------------------------------------------------------------------
+# Database — REQUIRED
+# Provide the full PostgreSQL connection URL, e.g.:
+#   postgres://user:password@host:5432/dbname?sslmode=require
+# ---------------------------------------------------------------------------
+postgres:
+  connectionUrl: ""
+
+# ---------------------------------------------------------------------------
+# Redis
+# ---------------------------------------------------------------------------
+redis:
+  addr: "redis:6379"
+
+# ---------------------------------------------------------------------------
+# Kafka
+# ---------------------------------------------------------------------------
+kafka:
+  broker: "kafka:9092"
+
+# ---------------------------------------------------------------------------
+# Cadence workflow engine
+# ---------------------------------------------------------------------------
+cadence:
+  serviceAddr: "dev-cadence.auenkr.com:7933"
+  domain: "karthik-appointy-com"
+  taskList: "syncal-task-list"
+
+# ---------------------------------------------------------------------------
+# Calendar provider OAuth credentials (platform-level defaults)
+#
+# Tenants may supply their own credentials via the BYO OAuth feature
+# (tenant_oauth_configs table). These platform-level values are the fallback
+# used when a tenant has not configured custom credentials.
+#
+# Both clientId and clientSecret are stored in the Kubernetes Secret object
+# and injected as environment variables (never in the ConfigMap).
+# ---------------------------------------------------------------------------
+providers:
+  google:
+    clientId: ""
+    clientSecret: ""
+  outlook:
+    clientId: ""
+    clientSecret: ""
+
+# ---------------------------------------------------------------------------
+# Application
+# ---------------------------------------------------------------------------
+app:
+  # env controls the SYNCAL_ENV variable.
+  # When set to "production" the application panics on startup if
+  # SYNCAL_MASTER_KEY is not set, preventing silent use of the dev fallback key.
+  env: "production"
+  # Public base URL used to build webhook callback URLs.
+  webhookBaseUrl: "https://syncal.example.com"
+  # OAuth redirect URL returned to providers after the auth flow completes.
+  # Should point to the frontend connect page, e.g. https://syncal.example.com/v1/oauth/callback
+  oauthRedirectUrl: "https://syncal.example.com/v1/oauth/callback"
+  adminKey: "changeme"
+  appointyOnlyLogin: "false"
+  logLevel: "info"
+
+# ---------------------------------------------------------------------------
+# Backend API  (SYNCAL_ROLE=api — HTTP server + Cadence worker)
+# ---------------------------------------------------------------------------
+api:
+  image:
+    repository: technotech001/syncal-backend
+    tag: v0.0.2
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  port: 8080
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 8080
+  probes:
+    path: /healthz
+    initialDelaySeconds: 10
+    periodSeconds: 15
+  # HPA — enable when you want the API tier to auto-scale.
+  hpa:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+# ---------------------------------------------------------------------------
+# Kafka Consumer  (SYNCAL_ROLE=consumer — runs as a StatefulSet)
+#
+# Horizontal scaling recipe:
+#   1. Increase replicaCount to N (e.g. 4).
+#   2. The StatefulSet injects KAFKA_PARTITIONS=N and each pod reads
+#      exactly one partition (pod ordinal → partition index).
+#   3. Both Kafka topics are automatically expanded to N partitions by
+#      EnsureTopicPartitions on consumer startup.
+#
+# Rule: replicaCount must always equal the number of Kafka partitions.
+# Do NOT attach an HPA to this StatefulSet — partition assignment is
+# static (ordinal-based) and adding/removing pods without repartitioning
+# would leave some partitions unread or double-read.
+# ---------------------------------------------------------------------------
+consumer:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+# ---------------------------------------------------------------------------
+# Frontend
+# ---------------------------------------------------------------------------
+frontend:
+  enabled: true
+  image:
+    repository: technotech001/syncal-frontend
+    tag: v0.0.2
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  port: 80
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "32Mi"
+    limits:
+      cpu: "100m"
+      memory: "64Mi"
+  service:
+    type: ClusterIP
+    port: 80
+
+# ---------------------------------------------------------------------------
+# Ingress
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: syncal.example.com
+      paths:
+        - path: /api
+          pathType: Prefix
+          service: api
+        - path: /webhooks
+          pathType: Prefix
+          service: api
+        - path: /
+          pathType: Prefix
+          service: frontend
+
+# ---------------------------------------------------------------------------
+# Image pull secrets (for private registries)
+# ---------------------------------------------------------------------------
+imagePullSecrets: []
+
+# ---------------------------------------------------------------------------
+# Service account
+# ---------------------------------------------------------------------------
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}

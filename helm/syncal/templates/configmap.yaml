@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "syncal.fullname" . }}-config
+  labels:
+    {{- include "syncal.labels" . | nindent 4 }}
+data:
+  REDIS_ADDR: {{ .Values.redis.addr | quote }}
+  KAFKA_BROKER: {{ .Values.kafka.broker | quote }}
+  CADENCE_SERVICE_ADDR: {{ .Values.cadence.serviceAddr | quote }}
+  CADENCE_DOMAIN: {{ .Values.cadence.domain | quote }}
+  CADENCE_TASK_LIST: {{ .Values.cadence.taskList | quote }}
+  WEBHOOK_BASE_URL: {{ .Values.app.webhookBaseUrl | quote }}
+  OAUTH_REDIRECT_URL: {{ .Values.app.oauthRedirectUrl | quote }}
+  APPONTY_ONLY_LOGIN: {{ .Values.app.appointyOnlyLogin | quote }}
+  SYNCAL_ENV: {{ .Values.app.env | quote }}
+  LOG_LEVEL: {{ .Values.app.logLevel | quote }}
+  PORT: {{ .Values.api.port | quote }}

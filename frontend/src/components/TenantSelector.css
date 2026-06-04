@@ -1,0 +1,105 @@
+.ts-container {
+    position: relative;
+}
+
+.ts-trigger {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--control-height-lg);
+    min-width: 160px;
+    max-width: 220px;
+    padding: 0 10px 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.ts-trigger:hover {
+    background: var(--surface-secondary);
+}
+
+.ts-trigger:focus-visible {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-bg);
+    outline: none;
+}
+
+.ts-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+}
+
+.ts-arrow {
+    flex-shrink: 0;
+    color: var(--fg-tertiary);
+    font-size: 10px;
+    transition: transform 0.15s ease;
+    line-height: 1;
+}
+
+.ts-arrow--open {
+    transform: rotate(180deg);
+}
+
+.ts-dropdown {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    min-width: 200px;
+    list-style: none;
+    padding: 4px;
+    margin: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-dropdown);
+    z-index: 200;
+}
+
+.ts-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    color: var(--fg);
+    font-size: 13px;
+    transition: background 0.1s ease;
+}
+
+.ts-item:hover {
+    background: var(--surface-secondary);
+}
+
+.ts-item--active {
+    background: var(--accent-bg);
+    color: var(--accent);
+    font-weight: 500;
+}
+
+.ts-item--active:hover {
+    background: var(--accent-bg);
+}
+
+.ts-item--empty {
+    color: var(--fg-tertiary);
+    cursor: default;
+    font-size: 12px;
+}
+
+.ts-item-check {
+    font-size: 11px;
+    color: var(--accent);
+}
