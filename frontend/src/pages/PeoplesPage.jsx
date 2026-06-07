@@ -278,6 +278,104 @@ function DetailPanel({
   );
 }
 
+const AVAILABLE_PERMISSIONS = ["sla","slo","activity","accounts","providers","console","webhooks","dlq","people","admin"];
+
+function InvitePanel({ onInvite, onCancel, inviting }) {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("user");
+  const [permissions, setPermissions] = useState([]);
+
+  const togglePerm = (p) => {
+    setPermissions(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p]);
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onInvite(email, role, permissions);
+  };
+
+  return (
+    <div style={{
+      position: "fixed", top: 0, left: 0, right: 0, bottom: 0,
+      background: "rgba(0, 0, 0, 0.4)", backdropFilter: "blur(2px)",
+      display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999,
+      animation: "pp-fade-in 0.15s ease-out"
+    }}>
+      <div style={{
+        background: "var(--surface)", 
+        borderRadius: "var(--radius-md)", 
+        border: "1px solid var(--border)",
+        boxShadow: "0 10px 30px rgba(0,0,0,0.1)",
+        width: 420, maxWidth: "90%", boxSizing: "border-box", overflow: "hidden",
+        fontFamily: "inherit"
+      }}>
+        <div style={{ padding: "20px 24px 0" }}>
+          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: "var(--fg)", letterSpacing: "-0.01em" }}>
+            Invite People
+          </h2>
+          <p style={{ margin: "4px 0 20px", fontSize: 13, color: "var(--fg-secondary)" }}>
+            Add a new member to this tenant.
+          </p>
+          
+          <form id="invite-form" onSubmit={handleSubmit}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
+              <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)" }}>Email</label>
+              <input 
+                type="email" 
+                className="pp-search"
+                required 
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                style={{ height: 32, padding: "0 10px" }}
+                placeholder="name@example.com"
+                autoFocus
+              />
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
+              <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)" }}>Role</label>
+              <div className="pp-role-toggle" style={{ alignSelf: "flex-start" }}>
+                <button type="button" className={`pp-role-btn${role === "user" ? " active" : ""}`} onClick={() => setRole("user")}>
+                  User
+                </button>
+                <button type="button" className={`pp-role-btn${role === "admin" ? " active" : ""}`} onClick={() => setRole("admin")}>
+                  Admin
+                </button>
+              </div>
+            </div>
+
+            {role !== "admin" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
+                <label style={{ fontSize: 13, fontWeight: 500, color: "var(--fg)" }}>Permissions</label>
+                <div className="pp-perm-grid">
+                  {AVAILABLE_PERMISSIONS.map(p => (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`pp-perm-chip${permissions.includes(p) ? " active" : ""}`}
+                      onClick={() => togglePerm(p)}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </form>
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, padding: "16px 24px", background: "var(--surface-secondary)", borderTop: "1px solid var(--separator)" }}>
+          <button type="button" onClick={onCancel} style={{ padding: "0 14px", height: 30, borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", background: "var(--surface)", cursor: "pointer", fontSize: 13, fontWeight: 500, color: "var(--fg)", transition: "background 0.1s" }}>
+            Cancel
+          </button>
+          <button type="submit" form="invite-form" className="pp-assign-submit" disabled={inviting || !email}>
+            {inviting ? "Inviting..." : "Invite"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 function PeoplesPage({ selectedTenant, showSnackbar }) {
   const { authFetch } = useAuth();
   const [users, setUsers] = useState([]);
@@ -292,6 +390,7 @@ function PeoplesPage({ selectedTenant, showSnackbar }) {
   const [assigning, setAssigning] = useState(false);
   const [selectedEmail, setSelectedEmail] = useState(null);
   const [query, setQuery] = useState("");
+  const [showInvite, setShowInvite] = useState(false);
 
   const fetchUsers = useCallback(async (opts = {}) => {
     if (!selectedTenant) return;
@@ -434,6 +533,16 @@ function PeoplesPage({ selectedTenant, showSnackbar }) {
 
   return (
     <div className="pp-page">
+      {showInvite && (
+        <InvitePanel 
+          inviting={assigning}
+          onCancel={() => setShowInvite(false)}
+          onInvite={async (email, role, perms) => {
+            await handleAssign(email, selectedTenant, role, perms);
+            setShowInvite(false);
+          }}
+        />
+      )}
       {error && (
         <div className="pp-error">
           <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
@@ -469,6 +578,12 @@ function PeoplesPage({ selectedTenant, showSnackbar }) {
                 </button>
               )}
             </div>
+            <button className="pp-rail-refresh" style={{ marginLeft: 8 }} onClick={() => setShowInvite(true)} title="Invite User">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <line x1="6" y1="2" x2="6" y2="10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              </svg>
+            </button>
             <button className="pp-rail-refresh" onClick={fetchUsers} disabled={loading} title="Refresh">
               <svg width="12" height="12" viewBox="0 0 13 13" fill="none">
                 <path d="M11.5 6.5A5 5 0 112.5 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
@@ -495,8 +610,8 @@ function PeoplesPage({ selectedTenant, showSnackbar }) {
               {filteredUsers.map((user) => (
                 <button
                   key={user.user_email}
-                  className={`pp-rail-row${selectedEmail === user.user_email ? " active" : ""}`}
-                  onClick={() => setSelectedEmail(user.user_email)}
+                  className={`pp-rail-row${(!showInvite && selectedEmail === user.user_email) ? " active" : ""}`}
+                  onClick={() => { setSelectedEmail(user.user_email); setShowInvite(false); }}
                 >
                   <div className="pp-rail-avatar-wrap">
                     <Avatar user={user} size={30} />

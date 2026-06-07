@@ -10,8 +10,6 @@
 #   WEBHOOK_BASE_URL=https://xxx.loca.lt make start-backend
 WEBHOOK_BASE_URL ?= http://localhost:8080
 ADMIN_KEY           ?= admin@123
-APPONTY_ONLY_LOGIN  ?= false
-
 # ── Registry ──────────────────────────────────────────────────────────────────
 REGISTRY        ?= technotech001
 BACKEND_IMAGE   := $(REGISTRY)/syncal-backend
@@ -150,7 +148,7 @@ web:
 	@echo ""
 	@echo "  Admin bootstrap key : $(ADMIN_KEY)"
 	@echo "  Setup first admin   : POST /api/rbac/setup-admin"
-	@echo "                        {\"admin_key\":\"$(ADMIN_KEY)\",\"email\":\"you@appointy.com\"}"
+	@echo "                        {\"admin_key\":\"$(ADMIN_KEY)\",\"email\":\"you@example.com\"}"
 	@echo "======================================================================="
 
 # ── Registry image build & push ───────────────────────────────────────────────

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
 import Sidebar from './components/Sidebar';
 import TenantSelector from './components/TenantSelector';
@@ -16,7 +16,8 @@ import Docs from './pages/Docs';
 import SyncActivity from './pages/SyncActivity';
 import LoginPage from './pages/LoginPage';
 import PeoplesPage from './pages/PeoplesPage';
-import WelcomePage from './pages/WelcomePage';
+import OnboardingPage from './pages/OnboardingPage';
+import LandingPage from './pages/LandingPage';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '';
 
@@ -224,17 +225,72 @@ function useSnackbar() {
   return [snackbar, showSnackbar];
 }
 
-/* ─── App (auth guard) ──────────────────────────────────────────────────── */
+function PublicDocsPage() {
+  const { user } = useAuth();
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg)', color: 'var(--fg)' }}>
+      <header style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        padding: "0 40px",
+        height: 60,
+        borderBottom: "1px solid var(--separator)",
+        boxSizing: "border-box",
+        background: "var(--surface)"
+      }}>
+        <div style={{ fontWeight: 600, fontSize: 18, letterSpacing: "-0.02em" }}>
+          <Link to="/" style={{ color: "var(--fg)", textDecoration: "none" }}>SynCal Docs</Link>
+        </div>
+        <nav style={{ display: "flex", gap: 24, alignItems: "center" }}>
+          <Link to="/" style={{ color: "var(--fg-secondary)", textDecoration: "none", fontSize: 14, fontWeight: 500 }}>Home</Link>
+          {!user ? (
+            <Link to="/login" style={{
+              background: "var(--accent)", color: "#ffffff", padding: "6px 14px", borderRadius: 16,
+              textDecoration: "none", fontSize: 13, fontWeight: 500
+            }}>
+              Sign In
+            </Link>
+          ) : (
+            <Link to="/admin" style={{
+              background: "var(--accent)", color: "#ffffff", padding: "6px 14px", borderRadius: 16,
+              textDecoration: "none", fontSize: 13, fontWeight: 500
+            }}>
+              Dashboard
+            </Link>
+          )}
+        </nav>
+      </header>
+      <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+        <Docs />
+      </div>
+    </div>
+  );
+}
 
+/* ─── App (auth guard) ──────────────────────────────────────────────────── */
 export default function App() {
   const { user, checking } = useAuth();
 
   if (checking) return null;
-  if (!user) return <LoginPage />;
 
-  return <AppContent />;
+  return (
+    <Routes>
+      <Route path="/docs" element={<PublicDocsPage />} />
+      <Route path="/*" element={
+        !user ? (
+          <Routes>
+            <Route path="/" element={<LandingPage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        ) : (
+          <AppContent />
+        )
+      } />
+    </Routes>
+  );
 }
-
 /* ─── AppContent ────────────────────────────────────────────────────────── */
 
 function AppContent() {
@@ -349,7 +405,7 @@ function AppContent() {
 
   if (showWelcome) {
     return (
-      <WelcomePage
+      <OnboardingPage
         onAccessGranted={() => {
           setShowWelcome(false);
           refreshTenants();
@@ -410,9 +466,7 @@ function AppContent() {
             </AdminLayout>)
         } />
 
-        <Route path="/admin/docs" element={
-          <AdminLayout title="Documentation" {...lp}><Docs /></AdminLayout>
-        } />
+        <Route path="/admin/docs" element={<Navigate to="/docs" replace />} />
 
         <Route path="/connect/:tenantId" element={<ConnectPage />} />
         <Route path="*" element={<Navigate to="/admin" replace />} />

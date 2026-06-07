@@ -13,14 +13,13 @@ export DATABASE_URL="${DATABASE_URL:-postgres://postgres:postgres@localhost:5431
 export REDIS_ADDR="${REDIS_ADDR:-localhost:6379}"
 export KAFKA_BROKER="${KAFKA_BROKER:-localhost:9092}"
 export CADENCE_SERVICE_ADDR="${CADENCE_SERVICE_ADDR:-dev-cadence.auenkr.com:7933}"
-export CADENCE_DOMAIN="${CADENCE_DOMAIN:-karthik-appointy-com}"
+export CADENCE_DOMAIN="${CADENCE_DOMAIN:-default}"
 export CADENCE_TASK_LIST="${CADENCE_TASK_LIST:-syncal-task-list}"
 # Point your tunnel at port 8080 — the API now also handles webhook ingress.
 # Example:  npx localtunnel --port 8080
 #           WEBHOOK_BASE_URL=https://xxx.loca.lt make start-backend
 export WEBHOOK_BASE_URL="${WEBHOOK_BASE_URL:-http://localhost:8080}"
 export ADMIN_KEY="${ADMIN_KEY:-admin@123}"
-export APPOINTY_ONLY_LOGIN="${APPOINTY_ONLY_LOGIN:-false}"
 # Pinned dev key — 64 hex chars (32 bytes). Must stay constant so credentials
 # stored in the local DB can always be decrypted across server restarts.
 # Never use this value in production; set SYNCAL_MASTER_KEY to a real secret.

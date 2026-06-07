@@ -54,7 +54,7 @@ Launch the PostgreSQL database, the Redis service, the worker daemons, and the d
 ```bash
 make up
 ```
-*Note: On start, the PostgreSQL container will automatically seed the calendar database schema. The backend services (`api` and `consumer`) will connect directly to the external Cadence cluster at `dev-cadence.auenkr.com:7933` using the domain `karthik-appointy-com`.*
+*Note: On start, the PostgreSQL container will automatically seed the calendar database schema. The backend services (`api` and `consumer`) will connect directly to the external Cadence cluster at `dev-cadence.auenkr.com:7933` using the domain `default`.*
 
 ### 3. Display Running Endpoints & Portals
 To view where all user interfaces and APIs are mapped, run:
@@ -65,7 +65,7 @@ This prints the following service directory:
 *   **React Admin Console UI:** [http://localhost:3000](http://localhost:3000)
 *   **REST API Gateway:** [http://localhost:8080](http://localhost:8080)
 *   **Webhook Ingress API:** [http://localhost:8081](http://localhost:8081)
-*   **External Cadence Web UI:** [http://dev-cadence-ui.auenkr.com:8088](http://dev-cadence-ui.auenkr.com:8088) (domain: `karthik-appointy-com`)
+*   **External Cadence Web UI:** [http://dev-cadence-ui.auenkr.com:8088](http://dev-cadence-ui.auenkr.com:8088) (domain: `default`)
 
 ### 4. Monitor Infrastructure Logs
 To tail runtime log outputs from the backend services, consumers, or Cadence workflow worker loops, execute:

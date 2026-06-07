@@ -628,9 +628,9 @@ function AppConfigDrawer({ provider, tenantId, onClose }) {
   );
 }
 
-function ProviderCard({ provider, accountCount, hasOAuth, userId, tenantId, onManage }) {
+function ProviderCard({ provider, accountCount, hasOAuth, tenantId, onManage }) {
   const isActive = accountCount > 0 || hasOAuth;
-  const connectUrl = `${API_BASE}/connect/${tenantId}?provider=${provider.id}&user_id=${encodeURIComponent(userId || 'demo-user')}`;
+  const connectUrl = `${API_BASE}/connect/${tenantId}?provider=${provider.id}&user_id=demo-user`;
 
   return (
     <div className={`app-card${isActive ? ' app-card--active' : ''}`}>
@@ -676,7 +676,6 @@ export default function ProviderConfig({ tenantId }) {
   const { authFetch } = useAuth();
   const [oauthConfigs, setOauthConfigs] = useState([]);
   const [accounts, setAccounts] = useState([]);
-  const [userId, setUserId] = useState('');
   const [activeDrawer, setActiveDrawer] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -724,17 +723,6 @@ export default function ProviderConfig({ tenantId }) {
         <div style={{ fontSize: 12, color: 'var(--fg-secondary)', marginBottom: 12 }}>
           Configure OAuth credentials, rate limits, sync settings, and push webhooks per provider.
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-          <label style={{ fontSize: 12, color: 'var(--fg-secondary)', fontWeight: 500, whiteSpace: 'nowrap' }}>Connect portal user ID:</label>
-          <input
-            className="mac-input"
-            style={{ maxWidth: 220, height: 30, fontSize: 12 }}
-            placeholder="user_123"
-            value={userId}
-            onChange={e => setUserId(e.target.value)}
-          />
-          <span style={{ fontSize: 11, color: 'var(--fg-tertiary)' }}>Used when opening provider connect links</span>
-        </div>
       </div>
 
       <div className="app-grid">
@@ -744,7 +732,6 @@ export default function ProviderConfig({ tenantId }) {
             provider={p}
             accountCount={accountsForProvider(p.id)}
             hasOAuth={oauthForProvider(p.id)}
-            userId={userId}
             tenantId={tenantId}
             onManage={() => setActiveDrawer(p.id)}
           />

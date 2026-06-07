@@ -1,3 +1,111 @@
+function Layer1QuotaFlow() {
+  return (
+    <div style={{ border: '1px solid var(--separator)', borderRadius: 12, background: 'var(--surface)', padding: '24px 20px 16px', marginBottom: 20 }}>
+      <svg viewBox="0 0 720 220" width="100%" style={{ display: 'block', overflow: 'visible' }}>
+        <defs>
+          <marker id="q-ah" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1,1 L6,3.5 L1,6 Z" style={{ fill: 'var(--fg-tertiary)' }} />
+          </marker>
+          <marker id="q-err" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1,1 L6,3.5 L1,6 Z" style={{ fill: 'var(--danger)' }} />
+          </marker>
+        </defs>
+
+        {/* Main Pipeline Nodes */}
+        {[
+          { label: 'Outbound Job', sub: 'from Cadence', x: 60 },
+          { label: 'Daily Limit', sub: 'SQL Atomic Update', x: 210 },
+          { label: 'Global RPM', sub: 'Tenant Token Bucket', x: 360 },
+          { label: 'Account/User Cap', sub: 'Per-User Bucket', x: 510 },
+          { label: 'Upstream API', sub: 'Google/Microsoft', x: 660, accent: true },
+        ].map(({ label, sub, x, accent }) => (
+          <g key={label}>
+            <rect x={x - 55} y={60} width={110} height={44} rx={7}
+              style={{ fill: accent ? 'var(--accent-bg)' : 'var(--surface-secondary)', stroke: accent ? 'rgba(0,113,227,0.25)' : 'var(--border)', strokeWidth: 1 }} />
+            <text x={x} y={78} textAnchor="middle" style={{ fill: accent ? 'var(--accent)' : 'var(--fg)', fontSize: 11.5, fontWeight: 600, fontFamily: SF }}>{label}</text>
+            <text x={x} y={93} textAnchor="middle" style={{ fill: accent ? 'var(--accent)' : 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>{sub}</text>
+          </g>
+        ))}
+
+        {/* Edges */}
+        <line x1={115} y1={82} x2={150} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#q-ah)" />
+        <line x1={265} y1={82} x2={300} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#q-ah)" />
+        <line x1={415} y1={82} x2={450} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#q-ah)" />
+        <line x1={565} y1={82} x2={600} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#q-ah)" />
+
+        {/* Tier Bleed Loop */}
+        <path d="M 360 40 C 380 40, 380 60, 360 60 C 340 60, 340 40, 360 40" fill="none" stroke="var(--accent)" strokeWidth="1.2" strokeDasharray="3,3" />
+        <text x={360} y={30} textAnchor="middle" style={{ fill: 'var(--accent)', fontSize: 9.5, fontFamily: SF }}>Tier Soft Limit & Bleed</text>
+
+        {/* Failures -> Cadence Retry */}
+        <path d="M 210 104 L 210 130" stroke="var(--danger)" strokeWidth="1.2" />
+        <path d="M 360 104 L 360 130" stroke="var(--danger)" strokeWidth="1.2" />
+        <path d="M 510 104 L 510 130" stroke="var(--danger)" strokeWidth="1.2" />
+        <line x1={210} y1={130} x2={510} y2={130} stroke="var(--danger)" strokeWidth="1.2" />
+        <path d="M 360 130 C 360 170, 60 170, 60 110" fill="none" stroke="var(--danger)" strokeWidth="1.2" markerEnd="url(#q-err)" strokeDasharray="4,2" />
+        <text x={210} y={160} textAnchor="middle" style={{ fill: 'var(--danger)', fontSize: 10, fontWeight: 600, fontFamily: SF }}>Backoff & Retry Loop</text>
+      </svg>
+    </div>
+  );
+}
+function KafkaCadenceIntegrationFlow() {
+  return (
+    <div style={{ border: '1px solid var(--separator)', borderRadius: 12, background: 'var(--surface)', padding: '24px 20px 16px', marginBottom: 20, marginTop: 16 }}>
+      <svg viewBox="0 0 720 180" width="100%" style={{ display: 'block', overflow: 'visible' }}>
+        <defs>
+          <marker id="kc-ah" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1,1 L6,3.5 L1,6 Z" style={{ fill: 'var(--fg-tertiary)' }} />
+          </marker>
+          <marker id="kc-err" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1,1 L6,3.5 L1,6 Z" style={{ fill: 'var(--danger)' }} />
+          </marker>
+          <marker id="kc-accent" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1,1 L6,3.5 L1,6 Z" style={{ fill: 'var(--accent)' }} />
+          </marker>
+        </defs>
+
+        {/* Nodes */}
+        {[
+          { label: 'Kafka Partition', sub: 'Messages: [M1, M2...]', x: 100 },
+          { label: 'Cadence Worker',  sub: 'Processing M1', x: 360, accent: true },
+          { label: 'Redis Limiter',   sub: 'Layer 1 Quota', x: 620 },
+        ].map(({ label, sub, x, accent }) => (
+          <g key={label}>
+            <rect x={x - 65} y={60} width={130} height={44} rx={7}
+              style={{ fill: accent ? 'var(--accent-bg)' : 'var(--surface-secondary)', stroke: accent ? 'rgba(0,113,227,0.25)' : 'var(--border)', strokeWidth: 1 }} />
+            <text x={x} y={78} textAnchor="middle" style={{ fill: accent ? 'var(--accent)' : 'var(--fg)', fontSize: 11.5, fontWeight: 600, fontFamily: SF }}>{label}</text>
+            <text x={x} y={93} textAnchor="middle" style={{ fill: accent ? 'var(--accent)' : 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>{sub}</text>
+          </g>
+        ))}
+
+        {/* Kafka -> Cadence */}
+        <path d="M 165 72 L 295 72" stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#kc-ah)" />
+        <text x={230} y={64} textAnchor="middle" style={{ fill: 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>1. Polls M1</text>
+
+        {/* Cadence -> Redis */}
+        <path d="M 425 72 L 555 72" stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#kc-ah)" />
+        <text x={490} y={64} textAnchor="middle" style={{ fill: 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>2. Acquire Quota</text>
+
+        {/* Redis -> Cadence (Error) */}
+        <path d="M 555 92 L 425 92" stroke="var(--danger)" strokeWidth="1.2" markerEnd="url(#kc-err)" />
+        <text x={490} y={106} textAnchor="middle" style={{ fill: 'var(--danger)', fontSize: 10, fontWeight: 600, fontFamily: SF }}>3. Bucket Empty</text>
+
+        {/* Cadence Retry Loop */}
+        <path d="M 360 40 C 380 15, 410 15, 390 60" fill="none" stroke="var(--accent)" strokeWidth="1.2" markerEnd="url(#kc-accent)" />
+        <text x={395} y={30} textAnchor="start" style={{ fill: 'var(--accent)', fontSize: 10, fontWeight: 600, fontFamily: SF }}>4. Cadence Exponential Backoff</text>
+
+        {/* Cadence -> Kafka (No Commit) */}
+        <path d="M 295 92 L 165 92" stroke="var(--danger)" strokeWidth="1.2" strokeDasharray="4,3" markerEnd="url(#kc-err)" />
+        <text x={230} y={106} textAnchor="middle" style={{ fill: 'var(--danger)', fontSize: 10, fontWeight: 600, fontFamily: SF }}>5. Offset NOT committed</text>
+
+        {/* Bottom explainer text */}
+        <text x={100} y={135} textAnchor="middle" style={{ fill: 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>M2 stays blocked in queue</text>
+        <text x={360} y={135} textAnchor="middle" style={{ fill: 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>Worker sleeps & retries M1 later</text>
+        <text x={620} y={135} textAnchor="middle" style={{ fill: 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>Wait for token replenish</text>
+      </svg>
+    </div>
+  );
+}
 import React, { useState, useRef, useEffect } from 'react';
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -283,6 +391,55 @@ function ArchDiagram() {
       </div>
     </div>
   );
+}
+/* ── 1.5 Message Queue & Kafka Architecture ──────────────────────────────── */
+function RateLimitFlow() {
+  return (
+    <div style={{ border: '1px solid var(--separator)', borderRadius: 12, background: 'var(--surface)', padding: '24px 20px 16px', marginBottom: 20 }}>
+      <svg viewBox="0 0 720 180" width="100%" style={{ display: 'block', overflow: 'visible' }}>
+        <defs>
+          <marker id="rl-ah" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1,1 L6,3.5 L1,6 Z" style={{ fill: 'var(--fg-tertiary)' }} />
+          </marker>
+          <marker id="rl-err" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M1,1 L6,3.5 L1,6 Z" style={{ fill: 'var(--danger)' }} />
+          </marker>
+        </defs>
+        {/* Node centers: 60, 210, 360, 510, 660 */}
+        {[
+          { label: 'Ingress API',  sub: 'HTTP POST', x: 60 },
+          { label: 'Layer 2 Limit', sub: 'Tenant/Project/User', x: 210 },
+          { label: 'User Queue',   sub: 'Kafka Partition', x: 360, accent: true },
+          { label: 'Worker Pull',  sub: 'Cadence Worker', x: 510 },
+          { label: 'Layer 1 Quota', sub: 'Provider Rate Limit', x: 660 },
+        ].map(({ label, sub, x, accent }) => (
+          <g key={label}>
+            <rect x={x - 55} y={60} width={110} height={44} rx={7}
+              style={{
+                fill: accent ? 'var(--accent-bg)' : 'var(--surface-secondary)',
+                stroke: accent ? 'rgba(0,113,227,0.25)' : 'var(--border)', strokeWidth: 1
+              }} />
+            <text x={x} y={78} textAnchor="middle" style={{ fill: accent ? 'var(--accent)' : 'var(--fg)', fontSize: 11.5, fontWeight: 600, fontFamily: SF }}>{label}</text>
+            <text x={x} y={93} textAnchor="middle" style={{ fill: accent ? 'var(--accent)' : 'var(--fg-tertiary)', fontSize: 10, fontFamily: SF }}>{sub}</text>
+          </g>
+        ))}
+        {/* Edges */}
+        <line x1={115} y1={82} x2={150} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#rl-ah)" />
+        <line x1={265} y1={82} x2={300} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#rl-ah)" />
+        <line x1={415} y1={82} x2={450} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#rl-ah)" />
+        <line x1={565} y1={82} x2={600} y2={82} stroke="var(--fg-tertiary)" strokeWidth="1.2" markerEnd="url(#rl-ah)" />
+        {/* Reject 429 */}
+        <path d="M 210 104 L 210 130" stroke="var(--danger)" strokeWidth="1.2" markerEnd="url(#rl-err)" />
+        <text x={210} y={145} textAnchor="middle" style={{ fill: 'var(--danger)', fontSize: 10, fontWeight: 600, fontFamily: SF }}>HTTP 429</text>
+        {/* Retry Loop */}
+        <path d="M 660 104 C 660 140, 510 140, 510 110" stroke="var(--danger)" strokeWidth="1.2" fill="none" markerEnd="url(#rl-err)" strokeDasharray="3,3" />
+        <text x={585} y={145} textAnchor="middle" style={{ fill: 'var(--danger)', fontSize: 10, fontWeight: 600, fontFamily: SF }}>Backoff & Retry</text>
+      </svg>
+    </div>
+  );
+}
+function QueueArchitecture() {
+  return <RateLimitFlow />;
 }
 
 /* ── 2. Numbered step pipeline (reusable) ─────────────────────────────────── */
@@ -745,6 +902,7 @@ const NAV = [
   { group: 'Reliability', items: [
     { id: 'webhook-delivery', label: 'Webhook Delivery' },
     { id: 'rate-limiting',    label: 'Rate Limiting' },
+    { id: 'message-queue',    label: 'Message Queue & Kafka' },
     { id: 'security',         label: 'Security Model' },
     { id: 'edge-cases',       label: 'Edge Cases' },
   ]},
@@ -1244,6 +1402,11 @@ def verify(raw_body: bytes, sig_header: str, secret: str) -> bool:
               <TierBar bootstrapped={false} />
               <P style={{ fontWeight: 600, marginBottom: 6 }}>Post-bootstrap (ongoing sync):</P>
               <TierBar bootstrapped={true} />
+              <Layer1QuotaFlow />
+              <P>
+                <strong>Integration with Kafka and Cadence:</strong> Because Provider limits (Layer 1) are strictly enforced by the backend <em>after</em> the API accepts the job, we rely on Kafka and Cadence to gracefully handle rate limit hits. When <Mono>ratelimit.CheckTieredProviderQuota</Mono> returns an error indicating the bucket is empty, the Cadence Workflow intentionally fails the activity. Cadence then automatically applies <strong>exponential backoff</strong> and retries the exact same activity later. Meanwhile, because Kafka consumer offsets are only committed <em>after</em> a successful Cadence activity, the Kafka partition is effectively paused for that specific user's calendar queue. This "hand-in-hand" mechanism guarantees zero data loss and preserves strict chronological ordering even when upstream providers like Google or Microsoft throttle the tenant.
+              </P>
+              <KafkaCadenceIntegrationFlow />
               <Callout type="info">
                 <strong>Budget bleed:</strong> if a tier's own allocation is exhausted, its requests
                 still consume from the global bucket (not rejected). This means a heavy initial sync
@@ -1283,6 +1446,52 @@ def verify(raw_body: bytes, sig_header: str, secret: str) -> bool:
             </Sub>
           </Section>
 
+          <Section id="message-queue" title="Message Queue & Kafka">
+            <P>
+              SynCal relies on Kafka as its durable message broker. It decouples the HTTP API from the upstream calendar providers and provides the foundation for our per-user queueing and reliability guarantees.
+            </P>
+            <QueueArchitecture />
+            <Sub title="User-Level Queues via Kafka Partitions">
+              <P>
+                We leverage Kafka partitions to implement <strong>per-user (per-calendar) queues</strong>. Every outbound mutation sent to SynCal is published to Kafka with an <Mono>OrderingKey</Mono> formatted as <Mono>tenantID:provider:accountID:calendarID</Mono>.
+              </P>
+              <P>
+                <strong>Do we have per user or per project queues?</strong> We don't spin up a distinct Kafka topic per project or per user. Instead, we use <em>logical</em> user queues within a single topic. Kafka’s hash balancer ensures all messages with the same <Mono>OrderingKey</Mono> are routed to the exact same partition. Since each partition is consumed sequentially by a single worker, <strong>all mutations for a specific calendar are executed in strict order</strong> (e.g., Create → Update → Delete). This granularity prevents concurrent edits on the same calendar, while allowing different calendars to process in parallel.
+              </P>
+            </Sub>
+            <Sub title="Honoring Rate Limits with Queueing">
+              <P>
+                The queue works hand-in-hand with our two-layer rate limit system:
+              </P>
+              <ul style={{ margin: '0 0 16px 20px', padding: 0, fontSize: 13, color: 'var(--fg-secondary)', lineHeight: 1.6 }}>
+                <li style={{ marginBottom: 8 }}>
+                  <strong>Layer 2 (Per Tenant/Project/User):</strong> Enforced synchronously at the API level via <Mono>TenantRateLimitMiddleware</Mono>. If an API client blasts SynCal with thousands of requests for a single user, they receive a <Mono>429 Too Many Requests</Mono> before the messages ever hit Kafka. This prevents one noisy user from bloating the partition and starving others.
+                </li>
+                <li>
+                  <strong>Layer 1 (Provider API Quotas):</strong> Enforced asynchronously by the workflow workers draining Kafka. The worker checks <Mono>ratelimit.CheckTieredProviderQuota</Mono> (which dynamically honors per-tenant, per-account, and per-user provider quotas).
+                </li>
+              </ul>
+              <P>
+                <strong>What happens to the Queue when limits are hit?</strong> If the Google/Microsoft API limits are exhausted at Layer 1, the worker pauses and retries with exponential backoff. Because the partition is blocked during this Cadence retry loop, the user's operation order remains strictly preserved. The messages remain safely queued in Kafka until the limit resets. If the job fails permanently or exhausts all retries, it is moved to the Dead Letter Queue (DLQ) and the queue resumes processing subsequent events.
+              </P>
+            </Sub>
+            <Sub title="Why Kafka?">
+              <P>
+                We chose Kafka over alternatives like Redis Pub/Sub or RabbitMQ for three critical reasons:
+              </P>
+              <ul style={{ margin: '0 0 16px 20px', padding: 0, fontSize: 13, color: 'var(--fg-secondary)', lineHeight: 1.6 }}>
+                <li style={{ marginBottom: 8 }}>
+                  <strong>Strict Ordering & Concurrency Control:</strong> Partition-based routing guarantees sequential processing per calendar without needing complex distributed locks.
+                </li>
+                <li style={{ marginBottom: 8 }}>
+                  <strong>Durability & Backpressure:</strong> If downstream provider APIs go offline or rate limits are hit, messages safely accumulate in Kafka without overwhelming the system or dropping events.
+                </li>
+                <li>
+                  <strong>Offset Management:</strong> We manage Kafka consumer offsets explicitly in Postgres. This achieves true exactly-once (or idempotent at-least-once) semantics alongside our database state, eliminating duplicate processing on pod restarts.
+                </li>
+              </ul>
+            </Sub>
+          </Section>
           <Section id="security" title="Security Model">
             <Sub title="Encryption at rest">
               <P>

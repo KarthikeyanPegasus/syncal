@@ -52,7 +52,7 @@ kafka:
 # ---------------------------------------------------------------------------
 cadence:
   serviceAddr: "dev-cadence.auenkr.com:7933"
-  domain: "karthik-appointy-com"
+  domain: "default"
   taskList: "syncal-task-list"
 
 # ---------------------------------------------------------------------------
@@ -87,7 +87,6 @@ app:
   # Should point to the frontend connect page, e.g. https://syncal.example.com/v1/oauth/callback
   oauthRedirectUrl: "https://syncal.example.com/v1/oauth/callback"
   adminKey: "changeme"
-  appointyOnlyLogin: "false"
   logLevel: "info"
 
 # ---------------------------------------------------------------------------
@@ -96,7 +95,7 @@ app:
 api:
   image:
     repository: technotech001/syncal-backend
-    tag: v0.0.2
+    tag: latest
     pullPolicy: IfNotPresent
   replicaCount: 1
   port: 8080
@@ -154,7 +153,7 @@ frontend:
   enabled: true
   image:
     repository: technotech001/syncal-frontend
-    tag: v0.0.2
+    tag: latest
     pullPolicy: IfNotPresent
   replicaCount: 1
   port: 80

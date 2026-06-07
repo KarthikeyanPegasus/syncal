@@ -72,7 +72,7 @@ const NAV_SECTIONS = [
 ];
 
 const DOCS_ITEM = {
-  to: "/admin/docs",
+  to: "/docs",
   label: "Docs & API",
   Icon: () => <Icon d="M4 6h7M4 10h7M4 14h4M2 3h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />,
 };

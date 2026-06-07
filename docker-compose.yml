@@ -111,7 +111,7 @@ services:
       - REDIS_ADDR=redis:6379
       - KAFKA_BROKER=kafka:29092
       - CADENCE_SERVICE_ADDR=dev-cadence.auenkr.com:7933
-      - CADENCE_DOMAIN=karthik-appointy-com
+      - CADENCE_DOMAIN=default
       - CADENCE_TASK_LIST=syncal-task-list
       - PORT=8080
       - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-http://localhost:8080}

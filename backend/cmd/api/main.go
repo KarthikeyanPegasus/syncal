@@ -772,25 +772,8 @@ func min8(s string) int {
 	return 8
 }
 
-// isGlobalAdmin returns true when email has a role='admin' entry with tenant_id='*'.
-func isGlobalAdmin(ctx context.Context, db *sql.DB, email string) bool {
-	if db == nil {
-		return false
-	}
-	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var role string
-	db.QueryRowContext(qctx,
-		`SELECT role FROM rbac WHERE user_email = $1 AND tenant_id = '*'`, email,
-	).Scan(&role)
-	return role == "admin"
-}
 
-// isAdminFor returns true when email is a global admin OR has role='admin' for tenantID.
 func isAdminFor(ctx context.Context, db *sql.DB, email, tenantID string) bool {
-	if isGlobalAdmin(ctx, db, email) {
-		return true
-	}
 	if db == nil {
 		return false
 	}
@@ -829,21 +812,6 @@ func requirePerm(db *sql.DB, perms ...string) gin.HandlerFunc {
 		qctx, qcancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer qcancel()
 
-		// Global admin check with explicit error handling: a DB failure here
-		// must return 503, not silently fall through to "insufficient permissions".
-		var globalRole string
-		err := db.QueryRowContext(qctx,
-			`SELECT role FROM rbac WHERE user_email=$1 AND tenant_id='*'`, email,
-		).Scan(&globalRole)
-		if err != nil && err != sql.ErrNoRows {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "permission check unavailable"})
-			return
-		}
-		if globalRole == "admin" {
-			c.Next()
-			return
-		}
-
 		// Resolve tenant ID from the request.
 		tenantID := c.Query("tenant_id")
 		if tenantID == "" {
@@ -878,21 +846,12 @@ func requirePerm(db *sql.DB, perms ...string) gin.HandlerFunc {
 		// without the fallback a globally-permissioned user 403s on every
 		// endpoint that resolves a specific tenant. DB errors return 503.
 		var userPerms stringArray
-		err = db.QueryRowContext(qctx,
+		err := db.QueryRowContext(qctx,
 			`SELECT permissions FROM rbac WHERE user_email=$1 AND tenant_id=$2`, email, tenantID,
 		).Scan(&userPerms)
 		if err != nil && err != sql.ErrNoRows {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "permission check unavailable"})
 			return
-		}
-		if len(userPerms) == 0 {
-			err = db.QueryRowContext(qctx,
-				`SELECT permissions FROM rbac WHERE user_email=$1 AND tenant_id='*'`, email,
-			).Scan(&userPerms)
-			if err != nil && err != sql.ErrNoRows {
-				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "permission check unavailable"})
-				return
-			}
 		}
 
 		for _, up := range userPerms {
@@ -950,6 +909,9 @@ func main() {
 
 	// 2. Initialize Redis Client
 	redisAddr := os.Getenv("REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = os.Getenv("REDIS_URL") // Fallback for Railway's default variable
+	}
 	if redisAddr == "" {
 		redisAddr = "localhost:6379"
 	}
@@ -1247,11 +1209,12 @@ func main() {
 	// ----------------------------------------------------
 
 	// Register a new Tenant
-	r.POST("/v1/tenants", adminAuthMiddleware(rdb), requirePerm(sqlDB(appDB), "console"), func(c *gin.Context) {
+	r.POST("/v1/tenants", adminAuthMiddleware(rdb), func(c *gin.Context) {
 		if appDB == nil {
 			c.JSON(http.StatusOK, gin.H{"id": uuid.New().String(), "name": "Mock Tenant (No DB)"})
 			return
 		}
+		email := c.GetString("admin_email")
 
 		var req struct {
 			Name       string `json:"name" binding:"required"`
@@ -1262,33 +1225,57 @@ func main() {
 			return
 		}
 
-		tenantID := uuid.New().String()
-		var createdAt time.Time
-		err = appDB.QueryRow(
-			"INSERT INTO tenants (id, name, company_url) VALUES ($1, $2, $3) RETURNING created_at",
-			tenantID, req.Name, req.CompanyURL,
-		).Scan(&createdAt)
+		tx, err := appDB.BeginTx(c.Request.Context(), nil)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to start tx"})
+			return
+		}
+		defer tx.Rollback()
+
+		var tenantID string
+		err = tx.QueryRowContext(c.Request.Context(),
+			`INSERT INTO tenants (name, company_url) VALUES ($1, $2) RETURNING id`,
+			req.Name, req.CompanyURL,
+		).Scan(&tenantID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 
-		c.JSON(http.StatusCreated, gin.H{
-			"id":         tenantID,
-			"name":       req.Name,
-			"companyUrl": req.CompanyURL,
-			"status":     "active",
-			"createdAt":  createdAt.Format(time.RFC3339),
+		_, err = tx.ExecContext(c.Request.Context(),
+			`INSERT INTO rbac (user_email, tenant_id, role, permissions) VALUES ($1, $2, 'admin', '{"admin"}')`,
+			email, tenantID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to assign role"})
+			return
+		}
+
+		if err := tx.Commit(); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit tx"})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"id":          tenantID,
+			"name":        req.Name,
+			"company_url": req.CompanyURL,
+			"status":      "active",
 		})
 	})
 
 	// Get all Tenants
-	r.GET("/v1/tenants", adminAuthMiddleware(rdb), requirePerm(sqlDB(appDB), "console"), func(c *gin.Context) {
+	r.GET("/v1/tenants", adminAuthMiddleware(rdb), func(c *gin.Context) {
 		if appDB == nil {
 			c.JSON(http.StatusOK, []gin.H{})
 			return
 		}
-		rows, err := appDB.Query("SELECT id, name, company_url, status, created_at, default_sync_strategy FROM tenants ORDER BY created_at DESC")
+		email := c.GetString("admin_email")
+		rows, err := appDB.QueryContext(c.Request.Context(), 
+			`SELECT t.id, t.name, t.company_url, t.status, t.created_at, t.default_sync_strategy 
+			 FROM tenants t 
+			 INNER JOIN rbac r ON t.id::text = r.tenant_id 
+			 WHERE r.user_email = $1 
+			 ORDER BY t.created_at DESC`, email)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -5658,7 +5645,7 @@ func main() {
 		}
 	}
 
-	// POST /api/auth/verify — verify Google credential, enforce @appointy.com, return session token.
+	// POST /api/auth/verify — verify Google credential, return session token.
 	r.POST("/api/auth/verify", func(c *gin.Context) {
 		var req struct {
 			Credential string `json:"credential"`
@@ -5689,12 +5676,6 @@ func main() {
 			return
 		}
 
-		if os.Getenv("APPOINTY_ONLY_LOGIN") != "false" {
-			if !strings.HasSuffix(info.Email, "@appointy.com") && info.HD != "appointy.com" {
-				c.JSON(http.StatusForbidden, gin.H{"error": "access restricted to @appointy.com accounts"})
-				return
-			}
-		}
 
 		token, err := generateAdminToken()
 		if err != nil {
@@ -5762,6 +5743,14 @@ func main() {
 		// Sliding expiration: visiting the dashboard refreshes the session so an
 		// active user is never logged out for inactivity.
 		refreshAdminSession(c.Request.Context(), rdb, token, s)
+		// Update last_activity for the user
+		if appDB != nil {
+			_, _ = appDB.DB.ExecContext(c.Request.Context(), `
+				UPDATE rbac 
+				SET last_activity = NOW() 
+				WHERE user_email = $1
+			`, s.Email)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"email":   s.Email,
 			"name":    s.Name,
@@ -5772,14 +5761,66 @@ func main() {
 	// Admin-authenticated group.
 	adminAPI := r.Group("/api", adminAuthMiddleware(rdb))
 	{
+		// POST /api/tenants/onboard — Creates a new tenant and sets the user as admin
+		adminAPI.POST("/tenants/onboard", func(c *gin.Context) {
+			if appDB == nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "database not available"})
+				return
+			}
+			email := c.GetString("admin_email")
+			var req struct {
+				Name       string `json:"name" binding:"required"`
+				CompanyURL string `json:"company_url"`
+			}
+			if err := c.ShouldBindJSON(&req); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			tx, err := appDB.DB.BeginTx(c.Request.Context(), nil)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to start tx"})
+				return
+			}
+			defer tx.Rollback()
+
+			var tenantID string
+			err = tx.QueryRowContext(c.Request.Context(), 
+				"INSERT INTO tenants (name, company_url) VALUES ($1, $2) RETURNING id", 
+				req.Name, req.CompanyURL).Scan(&tenantID)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create tenant"})
+				return
+			}
+
+			_, err = tx.ExecContext(c.Request.Context(), 
+				"INSERT INTO rbac (user_email, tenant_id, role, permissions) VALUES ($1, $2, 'admin', '{\"admin\"}')", 
+				email, tenantID)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to assign role"})
+				return
+			}
+
+			if err := tx.Commit(); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit tx"})
+				return
+			}
+
+			c.JSON(http.StatusOK, gin.H{"id": tenantID, "name": req.Name})
+		})
+
 		// GET /api/tenants — list all tenants (mirrors /v1/tenants without API key).
 		adminAPI.GET("/tenants", func(c *gin.Context) {
 			if appDB == nil {
 				c.JSON(http.StatusOK, []gin.H{})
 				return
 			}
+			email := c.GetString("admin_email")
 			rows, err := appDB.DB.QueryContext(c.Request.Context(),
-				`SELECT id, name, created_at FROM tenants ORDER BY created_at DESC`)
+				`SELECT t.id, t.name, t.created_at 
+				 FROM tenants t 
+				 INNER JOIN rbac r ON t.id::text = r.tenant_id 
+				 WHERE r.user_email = $1 
+				 ORDER BY t.created_at DESC`, email)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
@@ -5812,13 +5853,6 @@ func main() {
 			}
 			tenantID := c.Query("tenant_id")
 			email := c.GetString("admin_email")
-
-			// Global admin check first.
-			if isGlobalAdmin(c.Request.Context(), appDB.DB, email) {
-				allPerms := []string{"sla", "slo", "activity", "accounts", "providers", "console", "webhooks", "dlq", "people", "admin"}
-				c.JSON(http.StatusOK, gin.H{"permissions": allPerms, "role": "admin"})
-				return
-			}
 
 			var role string
 			var perms []string
@@ -5881,23 +5915,17 @@ func main() {
 			}
 			tenantID := c.Query("tenant_id")
 			currentEmail := c.GetString("admin_email")
-
 			currentRole := "user"
-			if isGlobalAdmin(c.Request.Context(), appDB.DB, currentEmail) {
-				currentRole = "admin"
-			} else {
-				appDB.DB.QueryRowContext(c.Request.Context(),
-					`SELECT role FROM rbac WHERE user_email = $1 AND tenant_id = $2`,
-					currentEmail, tenantID,
-				).Scan(&currentRole)
-			}
+			appDB.DB.QueryRowContext(c.Request.Context(),
+				`SELECT role FROM rbac WHERE user_email = $1 AND tenant_id = $2`,
+				currentEmail, tenantID,
+			).Scan(&currentRole)
 
-			// Union tenant-specific rows with global admin rows, deduplicated by email.
 			rows, err := appDB.DB.QueryContext(c.Request.Context(), `
-				SELECT DISTINCT ON (user_email) user_email, role, permissions, last_activity
+				SELECT user_email, role, permissions, last_activity
 				FROM rbac
-				WHERE tenant_id = $1 OR tenant_id = '*'
-				ORDER BY user_email, (CASE WHEN tenant_id = '*' THEN 0 ELSE 1 END)`,
+				WHERE tenant_id = $1
+				ORDER BY user_email`,
 				tenantID,
 			)
 			if err != nil {
@@ -5935,16 +5963,6 @@ func main() {
 					existing.Name = s.Name
 					existing.Picture = s.Picture
 					existing.SignedIn = true
-				} else {
-					// New user — signed in but not yet assigned to any tenant.
-					userMap[s.Email] = &userEntry{
-						UserEmail:   s.Email,
-						Role:        "pending",
-						Permissions: []string{},
-						Name:        s.Name,
-						Picture:     s.Picture,
-						SignedIn:    true,
-					}
 				}
 			}
 
@@ -5974,8 +5992,9 @@ func main() {
 				return
 			}
 			userEmail := c.Query("user_email")
+			callerEmail := c.GetString("admin_email")
 			if userEmail == "" {
-				userEmail = c.GetString("admin_email")
+				userEmail = callerEmail
 			}
 
 			type ut struct {
@@ -5984,37 +6003,28 @@ func main() {
 				Role       string `json:"role"`
 			}
 
-			// Global admins implicitly have access to every tenant.
-			if isGlobalAdmin(c.Request.Context(), appDB.DB, userEmail) {
-				rows, err := appDB.DB.QueryContext(c.Request.Context(),
-					`SELECT id, name FROM tenants ORDER BY name`)
-				if err != nil {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-					return
-				}
-				defer rows.Close()
-				var list []ut
-				for rows.Next() {
-					var u ut
-					if err := rows.Scan(&u.TenantID, &u.TenantName); err == nil {
-						u.Role = "admin"
-						list = append(list, u)
-					}
-				}
-				if list == nil {
-					list = []ut{}
-				}
-				c.JSON(http.StatusOK, list)
-				return
-			}
+			// If caller is querying someone else, intersect with caller's tenants.
+			var rows *sql.Rows
+			var err error
 
-			rows, err := appDB.DB.QueryContext(c.Request.Context(), `
-				SELECT r.tenant_id, COALESCE(t.name, r.tenant_id), r.role
-				FROM rbac r
-				LEFT JOIN tenants t ON t.id::text = r.tenant_id
-				WHERE r.user_email = $1 AND r.tenant_id != '*'
-				ORDER BY t.name`, userEmail,
-			)
+			if callerEmail == userEmail {
+				rows, err = appDB.DB.QueryContext(c.Request.Context(), `
+					SELECT r.tenant_id, COALESCE(t.name, r.tenant_id), r.role
+					FROM rbac r
+					LEFT JOIN tenants t ON t.id::text = r.tenant_id
+					WHERE r.user_email = $1
+					ORDER BY t.name`, userEmail,
+				)
+			} else {
+				rows, err = appDB.DB.QueryContext(c.Request.Context(), `
+					SELECT r.tenant_id, COALESCE(t.name, r.tenant_id), r.role
+					FROM rbac r
+					LEFT JOIN tenants t ON t.id::text = r.tenant_id
+					INNER JOIN rbac caller_r ON caller_r.tenant_id = r.tenant_id
+					WHERE r.user_email = $1 AND caller_r.user_email = $2
+					ORDER BY t.name`, userEmail, callerEmail,
+				)
+			}
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
@@ -6032,7 +6042,6 @@ func main() {
 			}
 			c.JSON(http.StatusOK, list)
 		})
-
 		adminAPI.POST("/rbac/user-tenants", func(c *gin.Context) {
 			if appDB == nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database unavailable"})
@@ -6111,92 +6120,15 @@ func main() {
 				`SELECT COUNT(*) FROM rbac WHERE user_email = $1`, email,
 			).Scan(&entryCount)
 
-			rows, err := appDB.DB.QueryContext(c.Request.Context(),
-				`SELECT DISTINCT user_email FROM rbac WHERE role = 'admin' ORDER BY user_email`)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-				return
-			}
-			defer rows.Close()
-
-			type adminContact struct {
-				Email   string `json:"email"`
-				Name    string `json:"name"`
-				Picture string `json:"picture"`
-			}
-			var admins []adminContact
-			for rows.Next() {
-				var ae string
-				if err := rows.Scan(&ae); err != nil {
-					continue
-				}
-				contact := adminContact{Email: ae, Name: ae}
-				for _, s := range scanAdminSessions(c.Request.Context(), rdb) {
-					if s.Email == ae {
-						contact.Name = s.Name
-						contact.Picture = s.Picture
-						break
-					}
-				}
-				admins = append(admins, contact)
-			}
-			if admins == nil {
-				admins = []adminContact{}
-			}
 			c.JSON(http.StatusOK, gin.H{
 				"has_access": entryCount > 0,
 				"user_email": email,
-				"admins":     admins,
+				"admins":     []gin.H{},
 			})
 		})
 
 	} // end adminAPI group
 
-	// POST /api/rbac/setup-admin — unauthenticated bootstrap: grant global admin.
-	// No tenant_id needed: the admin role applies across all tenants (stored as tenant_id='*').
-	r.POST("/api/rbac/setup-admin", func(c *gin.Context) {
-		if appDB == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database unavailable"})
-			return
-		}
-		adminKey := os.Getenv("ADMIN_KEY")
-		if adminKey == "" {
-			c.JSON(http.StatusForbidden, gin.H{"error": "ADMIN_KEY not configured"})
-			return
-		}
-		var body struct {
-			AdminKey string `json:"admin_key"`
-			Email    string `json:"email"`
-		}
-		if err := c.ShouldBindJSON(&body); err != nil || body.AdminKey == "" || body.Email == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "admin_key and email are required"})
-			return
-		}
-		if body.AdminKey != adminKey {
-			c.JSON(http.StatusForbidden, gin.H{"error": "invalid admin_key"})
-			return
-		}
-		allPerms := stringArray([]string{
-			"sla", "slo", "activity", "accounts", "providers",
-			"console", "webhooks", "dlq", "people", "admin",
-		})
-		_, err := appDB.DB.ExecContext(c.Request.Context(), `
-			INSERT INTO rbac (user_email, tenant_id, role, permissions, updated_at)
-			VALUES ($1, '*', 'admin', $2, NOW())
-			ON CONFLICT (user_email, tenant_id) DO UPDATE
-			SET role = 'admin', permissions = EXCLUDED.permissions, updated_at = NOW()`,
-			body.Email, allPerms,
-		)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"ok": true, "email": body.Email, "scope": "global"})
-	})
-
-	if adminKey := os.Getenv("ADMIN_KEY"); adminKey != "" {
-		log.Printf("ADMIN_KEY is set — first-admin setup available via POST /api/rbac/setup-admin")
-	}
 
 	// ── Unified graceful-shutdown context ────────────────────────────────────
 	shutCtx, shutCancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

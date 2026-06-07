@@ -70,7 +70,7 @@ func Load() *Config {
 		RedisPassword:       getEnv("REDIS_PASSWORD", ""),
 		RedisDB:             getEnvInt("REDIS_DB", 0),
 		CadenceServiceAddr:  getEnv("CADENCE_SERVICE_ADDR", "dev-cadence.auenkr.com:7933"),
-		CadenceDomain:       getEnv("CADENCE_DOMAIN", "karthik-appointy-com"),
+		CadenceDomain:       getEnv("CADENCE_DOMAIN", "default"),
 		CadenceTaskList:     getEnv("CADENCE_TASK_LIST", "syncal-task-list"),
 		MasterKeySeed: getEnv("MASTER_KEY_SEED", "syncal-production-32-byte-seed!"),
 		Providers: ProviderConfig{

@@ -12,7 +12,6 @@ data:
   CADENCE_TASK_LIST: {{ .Values.cadence.taskList | quote }}
   WEBHOOK_BASE_URL: {{ .Values.app.webhookBaseUrl | quote }}
   OAUTH_REDIRECT_URL: {{ .Values.app.oauthRedirectUrl | quote }}
-  APPONTY_ONLY_LOGIN: {{ .Values.app.appointyOnlyLogin | quote }}
   SYNCAL_ENV: {{ .Values.app.env | quote }}
   LOG_LEVEL: {{ .Values.app.logLevel | quote }}
   PORT: {{ .Values.api.port | quote }}

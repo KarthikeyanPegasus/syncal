@@ -95,8 +95,6 @@ export default function LoginPage() {
     }
   };
 
-  const appointyOnly = import.meta.env.VITE_APPOINTY_ONLY_LOGIN !== "false";
-  const isDomainError = error?.includes("appointy.com");
 
   return (
     <div className="login-shell">
@@ -107,7 +105,7 @@ export default function LoginPage() {
         </div>
 
         <h1 className="login-title">Sign in to continue</h1>
-        <p className="login-subtitle">Calendar sync monitoring and management for Appointy.</p>
+        <p className="login-subtitle">Calendar sync monitoring and management.</p>
 
         <div className="login-btn-area">
           {loading ? (
@@ -122,24 +120,10 @@ export default function LoginPage() {
 
         {error && (
           <div className="login-error">
-            {isDomainError ? (
-              <>
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <circle cx="7" cy="7" r="6.25" stroke="currentColor" strokeWidth="1.25" />
-                  <line x1="7" y1="4.5" x2="7" y2="7.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-                  <circle cx="7" cy="9.5" r="0.7" fill="currentColor" />
-                </svg>
-                Only <strong>@appointy.com</strong> accounts are permitted.
-              </>
-            ) : (
-              error
-            )}
+            {error}
           </div>
         )}
 
-        {appointyOnly && (
-          <p className="login-note">Access is restricted to Appointy employees.</p>
-        )}
       </div>
     </div>
   );

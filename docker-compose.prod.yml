@@ -1,0 +1,34 @@
+version: "3.8"
+
+services:
+  api:
+    # Railway will build this from source if you use the CLI, or you can use your pre-built image:
+    # image: yourdockerhub/syncal-api:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_ADDR=${REDIS_ADDR}
+      - KAFKA_BROKER=${KAFKA_BROKER}
+      - CADENCE_SERVICE_ADDR=${CADENCE_SERVICE_ADDR}
+      - CADENCE_DOMAIN=${CADENCE_DOMAIN}
+      - CADENCE_TASK_LIST=${CADENCE_TASK_LIST}
+      - PORT=8080
+      - WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL}
+
+  frontend:
+    # image: yourdockerhub/syncal-frontend:latest
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}
+        - VITE_API_BASE=${VITE_API_BASE}
+    ports:
+      - "80:80"
+    environment:
+      - VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}
+      - VITE_API_BASE=${VITE_API_BASE}
